@@ -1,0 +1,28 @@
+import 'dotenv/config'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+const isProd = process.env.NODE_ENV === 'production'
+const jwtSecret = process.env.JWT_SECRET ?? ''
+
+if (isProd && (jwtSecret.length < 32 || jwtSecret.startsWith('change-me'))) {
+  throw new Error('JWT_SECRET production uchun kamida 32 belgili tasodifiy satr bo‘lishi kerak')
+}
+
+export const env = {
+  isProd,
+  port: Number(process.env.PORT ?? 4000),
+  webUrl: (process.env.WEB_URL ?? 'http://localhost:5173').replace(/\/$/, ''),
+  jwtSecret: jwtSecret || 'dev-only-secret-do-not-use-in-production',
+  dbFile: path.resolve(root, process.env.DB_FILE ?? 'data/mockread.db'),
+  botToken: process.env.BOT_TOKEN ?? '',
+  botUsername: (process.env.BOT_USERNAME ?? '').replace(/^@/, ''),
+  adminPhones: (process.env.ADMIN_PHONES ?? '')
+    .split(',')
+    .map((p) => p.replace(/\D/g, ''))
+    .filter(Boolean),
+  devLogin: !isProd && process.env.DEV_LOGIN === 'true',
+  webDist: path.resolve(root, '../web/dist'),
+}

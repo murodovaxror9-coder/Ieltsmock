@@ -1,0 +1,323 @@
+import { Router } from 'express'
+import { z } from 'zod'
+import { HttpError, requireAuth, requireRole } from '../auth.ts'
+import {
+  centerIsActive,
+  db,
+  fullName,
+  getCenter,
+  getTestRow,
+  getUserById,
+  getUserByPhone,
+  iso,
+  now,
+  parseTest,
+  toTestMeta,
+  toUser,
+  upsertTest,
+  type CenterRow,
+  type TestRow,
+  type UserRow,
+} from '../db.ts'
+import { toSummary, type AttemptRow } from '../lib/attempts.ts'
+import { centerStudentCount } from '../lib/groups.ts'
+import { escapeHtml, notifyMany } from '../lib/notify.ts'
+import { validateTest } from '../../../shared/scoring.ts'
+import type { MockTest } from '../../../shared/types.ts'
+
+const r = Router()
+r.use(requireAuth, requireRole('ADMIN'))
+
+const count = (sql: string, ...args: unknown[]) => (db.prepare(sql).get(...args) as { n: number }).n
+
+/* ───────────── Statistika ───────────── */
+
+r.get('/stats', (_req, res) => {
+  const day = 86400000
+  const since = now() - 13 * day
+  const perDay = db
+    .prepare(
+      `SELECT date(finished_at / 1000, 'unixepoch', '+5 hours') d, COUNT(*) n FROM attempts
+       WHERE finished_at > ? GROUP BY d ORDER BY d`,
+    )
+    .all(since) as { d: string; n: number }[]
+  const signups = db
+    .prepare(`SELECT date(created_at / 1000, 'unixepoch', '+5 hours') d, COUNT(*) n FROM users WHERE created_at > ? GROUP BY d`)
+    .all(since) as { d: string; n: number }[]
+  const days = Array.from({ length: 14 }, (_, i) => new Date(now() + 5 * 3600000 - (13 - i) * day).toISOString().slice(0, 10))
+  res.json({
+    users: count('SELECT COUNT(*) n FROM users'),
+    usersToday: count('SELECT COUNT(*) n FROM users WHERE created_at > ?', now() - day),
+    students: count(`SELECT COUNT(*) n FROM users WHERE role = 'STUDENT'`),
+    premium: count('SELECT COUNT(*) n FROM users WHERE premium_until > ?', now()),
+    centers: count('SELECT COUNT(*) n FROM centers'),
+    activeCenters: (db.prepare('SELECT * FROM centers').all() as CenterRow[]).filter(centerIsActive).length,
+    tests: count('SELECT COUNT(*) n FROM tests'),
+    attempts: count('SELECT COUNT(*) n FROM attempts WHERE finished_at IS NOT NULL'),
+    attemptsToday: count('SELECT COUNT(*) n FROM attempts WHERE finished_at > ?', now() - day),
+    chart: days.map((d) => ({
+      date: d,
+      attempts: perDay.find((x) => x.d === d)?.n ?? 0,
+      signups: signups.find((x) => x.d === d)?.n ?? 0,
+    })),
+  })
+})
+
+/* ───────────── Foydalanuvchilar ───────────── */
+
+r.get('/users', (req, res) => {
+  const q = String(req.query.q ?? '').trim()
+  const role = String(req.query.role ?? '')
+  const page = Math.max(1, Number(req.query.page ?? 1))
+  const where: string[] = []
+  const args: Record<string, unknown> = {}
+  if (q) {
+    where.push(`(u.first_name LIKE @q OR u.last_name LIKE @q OR u.username LIKE @q OR u.phone LIKE @q OR u.telegram_id = @raw)`)
+    args.q = `%${q.replace(/^@/, '')}%`
+    args.raw = q
+  }
+  if (role) {
+    where.push('u.role = @role')
+    args.role = role
+  }
+  const w = where.length ? `WHERE ${where.join(' AND ')}` : ''
+  const total = (db.prepare(`SELECT COUNT(*) n FROM users u ${w}`).get(args) as { n: number }).n
+  const rows = db
+    .prepare(
+      `SELECT u.*, c.name center_name,
+        (SELECT COUNT(*) FROM attempts a WHERE a.user_id = u.id AND a.finished_at IS NOT NULL) attempts
+       FROM users u LEFT JOIN centers c ON c.id = u.center_id ${w}
+       ORDER BY u.created_at DESC LIMIT 50 OFFSET @off`,
+    )
+    .all({ ...args, off: (page - 1) * 50 }) as (UserRow & { center_name: string | null; attempts: number })[]
+  res.json({
+    total,
+    page,
+    pages: Math.max(1, Math.ceil(total / 50)),
+    items: rows.map((u) => ({ ...toUser(u), centerName: u.center_name, attempts: u.attempts })),
+  })
+})
+
+r.patch('/users/:id', (req, res) => {
+  const u = getUserById(Number(req.params.id))
+  if (!u) throw new HttpError(404, 'Foydalanuvchi topilmadi')
+  const body = z
+    .object({
+      role: z.enum(['ADMIN', 'CENTER_ADMIN', 'TEACHER', 'STUDENT']).optional(),
+      blocked: z.boolean().optional(),
+      /** Premiumni hozirgi muddatdan boshlab N kunga uzaytirish; 0 — bekor qilish */
+      premiumDays: z.number().int().min(0).max(3650).optional(),
+      centerId: z.number().int().nullable().optional(),
+    })
+    .parse(req.body)
+  if (req.user!.id === u.id && (body.role && body.role !== 'ADMIN' || body.blocked)) {
+    throw new HttpError(400, 'O‘zingizni admin rolidan chiqara yoki bloklay olmaysiz')
+  }
+  let premium = u.premium_until
+  if (body.premiumDays !== undefined) {
+    premium = body.premiumDays === 0 ? null : Math.max(now(), u.premium_until ?? 0) + body.premiumDays * 86400000
+  }
+  let centerId = body.centerId === undefined ? u.center_id : body.centerId
+  if (centerId && !getCenter(centerId)) throw new HttpError(400, 'Markaz topilmadi')
+  const role = body.role ?? u.role
+  if (role === 'STUDENT' || role === 'ADMIN') centerId = null
+  if ((role === 'TEACHER' || role === 'CENTER_ADMIN') && !centerId) throw new HttpError(400, 'Bu rol uchun markaz tanlang')
+  db.prepare('UPDATE users SET role = ?, blocked = ?, premium_until = ?, center_id = ? WHERE id = ?').run(
+    role,
+    body.blocked === undefined ? u.blocked : body.blocked ? 1 : 0,
+    premium,
+    centerId,
+    u.id,
+  )
+  res.json(toUser(getUserById(u.id)!))
+})
+
+/* ───────────── O'quv markazlari ───────────── */
+
+const centerBody = z.object({
+  name: z.string().trim().min(2).max(80),
+  phone: z.string().trim().max(30).nullable().optional(),
+  plan: z.enum(['BASIC', 'PRO', 'ENTERPRISE']).default('BASIC'),
+  seats: z.number().int().min(1).max(100000).default(50),
+  expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
+  active: z.boolean().optional(),
+  ownerPhone: z.string().trim().optional(),
+})
+
+const assignOwner = (centerId: number, phone: string) => {
+  const owner = getUserByPhone(phone)
+  if (!owner) throw new HttpError(404, `${phone} raqamli foydalanuvchi topilmadi. U avval botda ro‘yxatdan o‘tishi kerak.`)
+  if (owner.role === 'ADMIN') throw new HttpError(400, 'Platforma adminini markaz egasi qilib bo‘lmaydi')
+  if (owner.center_id && owner.center_id !== centerId && owner.role !== 'STUDENT') {
+    throw new HttpError(409, 'Bu foydalanuvchi boshqa markazga biriktirilgan')
+  }
+  db.prepare(`UPDATE users SET role = 'CENTER_ADMIN', center_id = ? WHERE id = ?`).run(centerId, owner.id)
+  return owner
+}
+
+r.get('/centers', (_req, res) => {
+  const rows = db.prepare('SELECT * FROM centers ORDER BY created_at DESC').all() as CenterRow[]
+  res.json(
+    rows.map((c) => {
+      const owners = db
+        .prepare(`SELECT * FROM users WHERE center_id = ? AND role = 'CENTER_ADMIN'`)
+        .all(c.id) as UserRow[]
+      return {
+        id: c.id,
+        name: c.name,
+        phone: c.phone,
+        plan: c.plan,
+        seats: c.seats,
+        usedSeats: centerStudentCount(c.id),
+        expiresAt: iso(c.expires_at),
+        active: !!c.active,
+        status: centerIsActive(c) ? 'active' : c.active ? 'expired' : 'disabled',
+        owners: owners.map((o) => ({ id: o.id, name: fullName(o), phone: o.phone })),
+        teachers: count(`SELECT COUNT(*) n FROM users WHERE center_id = ? AND role = 'TEACHER'`, c.id),
+        groups: count('SELECT COUNT(*) n FROM study_groups WHERE center_id = ?', c.id),
+        createdAt: iso(c.created_at),
+      }
+    }),
+  )
+})
+
+r.post('/centers', (req, res) => {
+  const b = centerBody.parse(req.body)
+  const id = db.transaction(() => {
+    const info = db
+      .prepare('INSERT INTO centers (name, phone, plan, seats, expires_at, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(b.name, b.phone ?? null, b.plan, b.seats, b.expiresAt ? new Date(b.expiresAt).getTime() : null, b.active === false ? 0 : 1, now())
+    const cid = Number(info.lastInsertRowid)
+    if (b.ownerPhone) {
+      const owner = assignOwner(cid, b.ownerPhone)
+      void notifyMany(
+        [owner.telegram_id],
+        `🏫 Siz <b>${escapeHtml(b.name)}</b> o‘quv markazining administratori etib tayinlandingiz.\nPanel: sayt → «Markaz paneli».`,
+      )
+    }
+    return cid
+  })()
+  res.json({ id })
+})
+
+r.patch('/centers/:id', (req, res) => {
+  const c = getCenter(Number(req.params.id))
+  if (!c) throw new HttpError(404, 'Markaz topilmadi')
+  const b = centerBody.partial().parse(req.body)
+  db.prepare('UPDATE centers SET name = ?, phone = ?, plan = ?, seats = ?, expires_at = ?, active = ? WHERE id = ?').run(
+    b.name ?? c.name,
+    b.phone === undefined ? c.phone : b.phone,
+    b.plan ?? c.plan,
+    b.seats ?? c.seats,
+    b.expiresAt === undefined ? c.expires_at : b.expiresAt ? new Date(b.expiresAt).getTime() : null,
+    b.active === undefined ? c.active : b.active ? 1 : 0,
+    c.id,
+  )
+  if (b.ownerPhone) assignOwner(c.id, b.ownerPhone)
+  res.json({ ok: true })
+})
+
+r.delete('/centers/:id', (req, res) => {
+  const c = getCenter(Number(req.params.id))
+  if (!c) throw new HttpError(404, 'Markaz topilmadi')
+  db.transaction(() => {
+    db.prepare(`UPDATE users SET role = 'STUDENT', center_id = NULL WHERE center_id = ? AND role IN ('TEACHER','CENTER_ADMIN')`).run(c.id)
+    db.prepare('DELETE FROM centers WHERE id = ?').run(c.id)
+  })()
+  res.json({ ok: true })
+})
+
+/* ───────────── Testlar ───────────── */
+
+r.get('/tests', (_req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT t.*, (SELECT COUNT(*) FROM attempts a WHERE a.test_id = t.id AND a.finished_at IS NOT NULL) attempts
+       FROM tests t ORDER BY t.exam, t.created_at`,
+    )
+    .all() as (TestRow & { attempts: number })[]
+  res.json(rows.map((t) => ({ ...toTestMeta(t), attemptsCount: t.attempts, updatedAt: iso(t.updated_at) })))
+})
+
+r.get('/tests/:id', (req, res) => {
+  const t = getTestRow(req.params.id)
+  if (!t) throw new HttpError(404, 'Test topilmadi')
+  res.json({ meta: toTestMeta(t), test: parseTest(t) })
+})
+
+const testBody = z.object({
+  test: z.unknown(),
+  isFree: z.boolean().optional(),
+  published: z.boolean().optional(),
+})
+
+const checkTest = (raw: unknown) => {
+  const errors = validateTest(raw)
+  if (errors.length) throw Object.assign(new HttpError(400, 'Test tuzilmasida xatolar bor'), { details: errors })
+  return raw as MockTest
+}
+
+r.post('/tests', (req, res) => {
+  const b = testBody.parse(req.body)
+  const t = checkTest(b.test)
+  if (getTestRow(t.id)) throw new HttpError(409, `«${t.id}» id li test allaqachon mavjud`)
+  upsertTest(t, { isFree: b.isFree ?? false, published: b.published ?? false })
+  res.json({ id: t.id })
+})
+
+r.put('/tests/:id', (req, res) => {
+  const existing = getTestRow(req.params.id)
+  if (!existing) throw new HttpError(404, 'Test topilmadi')
+  const b = testBody.parse(req.body)
+  const t = checkTest(b.test)
+  if (t.id !== existing.id) throw new HttpError(400, 'Test id sini o‘zgartirib bo‘lmaydi')
+  upsertTest(t, { isFree: b.isFree, published: b.published })
+  res.json({ id: t.id })
+})
+
+r.patch('/tests/:id', (req, res) => {
+  const t = getTestRow(req.params.id)
+  if (!t) throw new HttpError(404, 'Test topilmadi')
+  const b = z.object({ isFree: z.boolean().optional(), published: z.boolean().optional() }).parse(req.body)
+  db.prepare('UPDATE tests SET is_free = ?, published = ?, updated_at = ? WHERE id = ?').run(
+    b.isFree === undefined ? t.is_free : b.isFree ? 1 : 0,
+    b.published === undefined ? t.published : b.published ? 1 : 0,
+    now(),
+    t.id,
+  )
+  res.json({ ok: true })
+})
+
+r.delete('/tests/:id', (req, res) => {
+  db.prepare('DELETE FROM tests WHERE id = ?').run(req.params.id)
+  res.json({ ok: true })
+})
+
+/* ───────────── Natijalar va xabarnoma ───────────── */
+
+r.get('/attempts', (_req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT a.*, t.title test_title, t.exam, u.first_name, u.last_name FROM attempts a
+       JOIN tests t ON t.id = a.test_id JOIN users u ON u.id = a.user_id
+       WHERE a.finished_at IS NOT NULL ORDER BY a.finished_at DESC LIMIT 100`,
+    )
+    .all() as (AttemptRow & { test_title: string; exam: string; first_name: string; last_name: string | null })[]
+  res.json(rows.map((a) => ({ ...toSummary(a), studentName: fullName(a), userId: a.user_id })))
+})
+
+r.post('/broadcast', (req, res) => {
+  const b = z
+    .object({ text: z.string().trim().min(1).max(3500), target: z.enum(['all', 'students', 'staff']) })
+    .parse(req.body)
+  const where =
+    b.target === 'students' ? `AND role = 'STUDENT'` : b.target === 'staff' ? `AND role IN ('TEACHER','CENTER_ADMIN')` : ''
+  const chats = (db.prepare(`SELECT telegram_id FROM users WHERE blocked = 0 ${where}`).all() as { telegram_id: string }[]).map(
+    (x) => x.telegram_id,
+  )
+  // Fon rejimida yuboriladi — javobni kutib o'tirmaymiz
+  void notifyMany(chats, escapeHtml(b.text))
+  res.json({ queued: chats.length })
+})
+
+export default r
