@@ -2,38 +2,55 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Logo } from '../components/Header'
 import { Reveal } from '../components/Reveal'
-import { BookIcon, ChartIcon, CheckIcon, ClockIcon, HighlightIcon, MoonIcon, SaveIcon, SunIcon, TargetIcon, TelegramIcon, UsersIcon } from '../components/Icons'
+import { Marquee } from '../components/Marquee'
+import {
+  BookIcon,
+  ChartIcon,
+  CheckIcon,
+  ClockIcon,
+  GlobeIcon,
+  HighlightIcon,
+  MoonIcon,
+  SaveIcon,
+  SunIcon,
+  TargetIcon,
+  TelegramIcon,
+  UsersIcon,
+} from '../components/Icons'
 import { homeFor, useAuth } from '../lib/auth'
 import { useTheme } from '../lib/theme'
+import { dict, useLang } from '../lib/i18n'
+import { useMagnetic, useSpotlight } from '../lib/hover'
 
-/* ───────────── Sozlanadigan matnlar ───────────── */
-
+/* ───────────── Sozlanadigan kontakt ma'lumotlari ───────────── */
 const CONTACT = { telegram: 'Murodov_777', phone: '+998 70 520 78 78' }
 
-const FAQ = [
-  ['Ro‘yxatdan o‘tish qanday?', 'Parol yo‘q. Telegram botimizga kirib telefon raqamingizni yuborasiz, bot 6 xonali kod beradi — uni saytga kiritasiz. Hammasi 20 soniya.'],
-  ['Testlar haqiqiy imtihonga o‘xshaydimi?', 'Ha. IELTS Academic (3 passage, 40 savol) va CEFR Multilevel (5 qism, 35 savol) formatlari, 60 daqiqalik taymer, matnni belgilash va kompyuterdagi imtihon interfeysi.'],
-  ['Natija qanchalik aniq?', 'Ball rasmiy band jadvallari asosida hisoblanadi, lekin bu taxminiy natija — rasmiy sertifikat o‘rnini bosmaydi.'],
-  ['O‘quv markazi qanday ulanadi?', 'Ariza qoldiring — markazingiz uchun hisob ochamiz. Siz guruh yaratasiz, talabalar guruh kodi yoki bot havolasi orqali qo‘shiladi.'],
-  ['Javoblarni ko‘chirib olsa bo‘ladimi?', 'Yo‘q. To‘g‘ri javoblar faqat test topshirilgandan keyin serverdan keladi, vaqt ham serverda nazorat qilinadi.'],
-]
+const FEATURE_ICONS = [ClockIcon, BookIcon, HighlightIcon, TargetIcon, SaveIcon, ChartIcon]
 
 export default function Landing() {
   const { user } = useAuth()
   const cabinet = user ? homeFor(user.role) : '/login'
-  const { theme, toggle } = useTheme()
+  const { theme, toggle: toggleTheme } = useTheme()
+  const { lang, toggle: toggleLang } = useLang()
+  const t = dict[lang]
+
+  const magneticHero = useMagnetic(0.3)
+  const magneticBottom = useMagnetic(0.3)
+  const spotlight = useSpotlight()
 
   return (
     <div data-theme={theme} className="min-h-full overflow-x-clip bg-ink-950 text-slate-200 transition-colors duration-200 light:bg-white light:text-slate-700">
+      <div className="grain-overlay" />
+
       {/* ── Navigatsiya ── */}
-      <header className="sticky top-0 z-30 border-b border-ink-700/50 bg-ink-950/80 backdrop-blur light:border-slate-200 light:bg-white/80">
+      <header className="sticky top-0 z-30 border-b border-ink-700/50 bg-ink-950/70 backdrop-blur-lg light:border-slate-200 light:bg-white/70">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4">
           <Logo />
           <nav className="hidden items-center gap-7 text-sm text-slate-400 md:flex light:text-slate-500">
             {[
-              ['#features', 'Imkoniyatlar'],
-              ['#centers', 'Markazlar uchun'],
-              ['#faq', 'Savollar'],
+              ['#features', t.nav.features],
+              ['#centers', t.nav.centers],
+              ['#faq', t.nav.faq],
             ].map(([href, label]) => (
               <a
                 key={href}
@@ -47,7 +64,16 @@ export default function Landing() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={toggle}
+              onClick={toggleLang}
+              aria-label="Language"
+              title={lang === 'uz' ? 'English' : 'O‘zbekcha'}
+              className="flex h-9 items-center gap-1.5 rounded-xl border border-ink-600 px-2.5 text-xs font-bold text-slate-300 transition hover:bg-ink-800 light:border-slate-200 light:text-slate-500 light:hover:bg-slate-100"
+            >
+              <GlobeIcon width={15} height={15} /> {lang.toUpperCase()}
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
               aria-label={theme === 'dark' ? 'Light mode' : 'Dark mode'}
               title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
               className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-ink-600 text-slate-300 transition hover:bg-ink-800 light:border-slate-200 light:text-slate-500 light:hover:bg-slate-100"
@@ -55,7 +81,7 @@ export default function Landing() {
               {theme === 'dark' ? <SunIcon width={17} height={17} /> : <MoonIcon width={17} height={17} />}
             </button>
             <Link to={cabinet} className="rounded-xl bg-cyan-400 px-4 py-2 text-sm font-semibold text-ink-950 hover:bg-cyan-300">
-              {user ? 'Kabinet' : 'Kirish'}
+              {user ? t.nav.cabinet : t.nav.login}
             </Link>
           </div>
         </div>
@@ -64,113 +90,121 @@ export default function Landing() {
       {/* ── Hero ── */}
       <section className="relative">
         <div className="animate-blob pointer-events-none absolute -top-40 left-1/2 h-[520px] w-[1000px] -translate-x-1/2 rounded-full bg-cyan-500/10 blur-3xl" />
-        <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-4 pt-16 pb-20 lg:grid-cols-[1.05fr_1fr] lg:pt-24">
+        <div
+          className="animate-blob pointer-events-none absolute -top-20 left-[65%] h-[380px] w-[700px] -translate-x-1/2 rounded-full bg-indigo-500/10 blur-3xl"
+          style={{ animationDelay: '-4s' }}
+        />
+        <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-4 pt-16 pb-16 lg:grid-cols-[1.05fr_1fr] lg:pt-24">
           <div className="fade-up">
             <span className="inline-flex items-center gap-2 rounded-full border border-ink-600 bg-ink-900 px-3 py-1 text-xs text-slate-300 light:border-slate-200 light:bg-slate-100 light:text-slate-600">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" /> IELTS Academic · CEFR Multilevel
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" /> {t.badge}
             </span>
             <h1 className="mt-5 text-4xl leading-[1.08] font-extrabold tracking-tight text-balance text-white sm:text-5xl light:text-ink-950">
-              Reading’ni haqiqiy imtihon{' '}
+              {t.heroPre}{' '}
               <span className="animate-gradient-text bg-gradient-to-r from-cyan-300 via-indigo-400 to-cyan-300 bg-clip-text text-transparent">
-                formatida
+                {t.heroHighlight}
               </span>{' '}
-              mashq qiling
+              {t.heroPost}
             </h1>
-            <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-400 light:text-slate-600">
-              Taymer, matnni belgilash, avtomatik tekshiruv va band/daraja hisobi. O‘quv markazlari uchun — guruhlar, topshiriqlar va natijalar jadvali.
-            </p>
+            <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-400 light:text-slate-600">{t.heroDesc}</p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Link to={cabinet} className="inline-flex items-center gap-2 rounded-xl bg-cyan-400 px-6 py-3 font-semibold text-ink-950 transition hover:bg-cyan-300">
-                <TelegramIcon /> Telegram orqali kirish
+              <Link
+                to={cabinet}
+                {...magneticHero}
+                className="btn-shine inline-flex items-center gap-2 rounded-xl bg-cyan-400 px-6 py-3 font-semibold text-ink-950 transition-transform duration-200 ease-out hover:bg-cyan-300"
+              >
+                <TelegramIcon /> {t.ctaTelegram}
               </Link>
-              <a href="#centers" className="rounded-xl border border-ink-600 px-6 py-3 font-semibold text-slate-200 transition hover:bg-ink-800 light:border-slate-300 light:text-slate-700 light:hover:bg-slate-100">
-                O‘quv markazlar uchun
+              <a
+                href="#centers"
+                className="rounded-xl border border-ink-600 px-6 py-3 font-semibold text-slate-200 transition hover:bg-ink-800 light:border-slate-300 light:text-slate-700 light:hover:bg-slate-100"
+              >
+                {t.ctaCenters}
               </a>
             </div>
-            <p className="mt-4 text-sm text-slate-500">Parol yo‘q · Bepul testlar · 20 soniyada ro‘yxatdan o‘tish</p>
+            <p className="mt-4 text-sm text-slate-500">{t.heroNote}</p>
           </div>
-          <ExamMockup />
+          <ExamMockup examBand={t.examBand} />
         </div>
+        <Marquee items={t.ticker} />
       </section>
 
-      {/* ── Qanday ishlaydi ── */}
+      {/* ── Qanday ishlaydi (timeline) ── */}
       <section className="border-y border-ink-700/60 bg-ink-900/40 light:border-slate-200 light:bg-slate-50">
-        <div className="mx-auto grid max-w-6xl gap-6 px-4 py-14 md:grid-cols-3">
-          {[
-            ['1', 'Botni oching', 'Telegram botga /start bosing va telefon raqamingizni yuboring.'],
-            ['2', 'Kod oling', '«🔑 Kirish kodi» tugmasi — bot 6 xonali bir martalik kod yuboradi.'],
-            ['3', 'Kodni kiriting', 'Saytda kodni kiriting — hisobingiz tayyor. Natijalar ham botga keladi.'],
-          ].map(([n, t, d], i) => (
-            <Reveal key={n} delay={i * 100} className="flex gap-4">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-cyan-400/10 text-lg font-bold text-cyan-300 transition-transform duration-300 hover:scale-110 light:bg-cyan-500/10 light:text-cyan-600">
-                {n}
-              </span>
-              <div>
-                <h3 className="font-semibold text-white light:text-ink-950">{t}</h3>
-                <p className="mt-1 text-sm leading-relaxed text-slate-400 light:text-slate-600">{d}</p>
-              </div>
-            </Reveal>
-          ))}
+        <div className="mx-auto max-w-6xl px-4 py-16">
+          <div className="relative grid gap-10 md:grid-cols-3">
+            <div className="pointer-events-none absolute top-6 right-[16%] left-[16%] hidden h-px overflow-hidden md:block">
+              <div className="animate-draw-line h-full w-full bg-gradient-to-r from-cyan-400 via-indigo-400 to-cyan-400" />
+            </div>
+            {t.steps.map(([title, desc], i) => (
+              <Reveal key={title} delay={i * 120} className="relative flex flex-col items-center text-center">
+                <span className="relative z-10 grid h-12 w-12 place-items-center rounded-full bg-gradient-to-br from-cyan-400 to-indigo-500 text-lg font-bold text-ink-950 shadow-lg shadow-cyan-500/30 transition-transform duration-300 hover:scale-110">
+                  {i + 1}
+                </span>
+                <h3 className="mt-4 font-semibold text-white light:text-ink-950">{title}</h3>
+                <p className="mt-1 max-w-[230px] text-sm leading-relaxed text-slate-400 light:text-slate-600">{desc}</p>
+              </Reveal>
+            ))}
+          </div>
         </div>
       </section>
 
       {/* ── Imkoniyatlar ── */}
       <section id="features" className="mx-auto max-w-6xl scroll-mt-20 px-4 pt-24">
         <Reveal>
-          <h2 className="max-w-2xl text-3xl font-bold tracking-tight text-balance text-white light:text-ink-950">Imtihon kunida hech narsa yangilik bo‘lmasin</h2>
-          <p className="mt-3 max-w-2xl text-slate-400 light:text-slate-600">Interfeys kompyuterdagi IELTS va Multilevel imtihoniga imkon qadar yaqin qilingan.</p>
+          <h2 className="max-w-2xl text-3xl font-bold tracking-tight text-balance text-white light:text-ink-950">{t.featuresTitle}</h2>
+          <p className="mt-3 max-w-2xl text-slate-400 light:text-slate-600">{t.featuresDesc}</p>
         </Reveal>
         <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {[
-            { icon: ClockIcon, t: 'Server nazoratidagi taymer', d: '60 daqiqa. Vaqt tugasa test avtomatik topshiriladi — sahifani yangilash yordam bermaydi.' },
-            { icon: BookIcon, t: 'Split-screen', d: 'Chapda matn, o‘ngda savollar. Ajratgichni sudrab kenglikni o‘zgartirish mumkin.' },
-            { icon: HighlightIcon, t: 'Matnni belgilash', d: 'Kalit so‘zlarni highlight qiling — qismlar orasida o‘tganda ham saqlanadi.' },
-            { icon: TargetIcon, t: 'Band va CEFR daraja', d: 'IELTS band jadvali va Multilevel 75 ballik shkalasi bo‘yicha natija.' },
-            { icon: SaveIcon, t: 'Avto-saqlash', d: 'Internet uzilsa yoki brauzer yopilsa — javoblar serverda saqlanib turadi.' },
-            { icon: ChartIcon, t: 'To‘liq tahlil', d: 'Har bir savol bo‘yicha sizning va to‘g‘ri javob, qismlar kesimida statistika.' },
-          ].map((f, i) => (
-            <Reveal key={f.t} delay={i * 80}>
-              <div className="group h-full rounded-2xl border border-ink-700/70 bg-ink-900/60 p-6 transition-all duration-300 hover:-translate-y-1.5 hover:border-cyan-400/40 hover:shadow-xl hover:shadow-cyan-950/40 light:border-slate-200 light:bg-white light:shadow-sm light:hover:shadow-cyan-100">
-                <div className="grid h-10 w-10 place-items-center rounded-xl bg-cyan-400/10 text-cyan-300 transition-transform duration-300 group-hover:scale-110 group-hover:rotate-6 light:bg-cyan-500/10 light:text-cyan-600">
-                  <f.icon />
+          {t.features.map((f, i) => {
+            const Icon = FEATURE_ICONS[i]
+            return (
+              <Reveal key={f.t} delay={i * 80}>
+                <div
+                  {...spotlight}
+                  className="spotlight gradient-ring group h-full rounded-2xl border border-ink-700/70 bg-ink-900/60 p-6 transition-all duration-300 hover:-translate-y-1.5 hover:shadow-xl hover:shadow-cyan-950/40 light:border-slate-200 light:bg-white light:shadow-sm light:hover:shadow-cyan-100"
+                >
+                  <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-cyan-400/20 to-indigo-400/20 text-cyan-300 transition-transform duration-300 group-hover:scale-110 group-hover:rotate-6 light:text-cyan-600">
+                    <Icon />
+                  </div>
+                  <h3 className="mt-4 font-semibold text-white light:text-ink-950">{f.t}</h3>
+                  <p className="mt-1.5 text-sm leading-relaxed text-slate-400 light:text-slate-600">{f.d}</p>
                 </div>
-                <h3 className="mt-4 font-semibold text-white light:text-ink-950">{f.t}</h3>
-                <p className="mt-1.5 text-sm leading-relaxed text-slate-400 light:text-slate-600">{f.d}</p>
-              </div>
-            </Reveal>
-          ))}
+              </Reveal>
+            )
+          })}
         </div>
       </section>
 
       {/* ── B2B ── */}
       <section id="centers" className="mx-auto mt-24 max-w-6xl scroll-mt-20 px-4">
-        <Reveal className="overflow-hidden rounded-3xl border border-ink-600 bg-gradient-to-br from-ink-900 to-ink-850 light:border-slate-200 light:from-slate-50 light:to-white">
+        <Reveal
+          {...spotlight}
+          className="spotlight overflow-hidden rounded-3xl border border-ink-600 bg-gradient-to-br from-ink-900 to-ink-850 light:border-slate-200 light:from-slate-50 light:to-white"
+        >
           <div className="grid gap-10 p-8 sm:p-12 lg:grid-cols-2">
             <div>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 px-3 py-1 text-xs font-bold text-indigo-300 light:bg-indigo-500/10 light:text-indigo-600">
-                <UsersIcon width={14} height={14} /> O‘quv markazlari uchun
+                <UsersIcon width={14} height={14} /> {t.centersBadge}
               </span>
-              <h2 className="mt-4 text-3xl font-bold tracking-tight text-balance text-white light:text-ink-950">Mock testlarni qog‘ozsiz va avtomatik o‘tkazing</h2>
-              <p className="mt-3 text-slate-400 light:text-slate-600">Tekshirish, hisoblash va jadval yuritishga ketadigan soatlarni tejang.</p>
+              <h2 className="mt-4 text-3xl font-bold tracking-tight text-balance text-white light:text-ink-950">{t.centersTitle}</h2>
+              <p className="mt-3 text-slate-400 light:text-slate-600">{t.centersDesc}</p>
               <ul className="mt-6 space-y-3 text-sm text-slate-300 light:text-slate-700">
-                {[
-                  'Guruh yarating — talabalar kod yoki bot havolasi orqali qo‘shiladi',
-                  'Testni topshiriq qilib bering va muddat belgilang',
-                  'Talabalarga Telegram orqali avtomatik eslatma boradi',
-                  'Natijalar jadvali, har bir talaba dinamikasi, CSV eksport',
-                  'Bir nechta o‘qituvchi — har biri o‘z guruhlarini boshqaradi',
-                ].map((x) => (
+                {t.centersList.map((x) => (
                   <li key={x} className="flex gap-2.5">
                     <CheckIcon width={18} height={18} className="mt-px shrink-0 text-emerald-400" />
                     {x}
                   </li>
                 ))}
               </ul>
-              <a href="#contact" className="mt-8 inline-block rounded-xl bg-white px-6 py-3 font-semibold text-ink-950 transition hover:scale-105 hover:bg-slate-200 light:bg-ink-950 light:text-white light:hover:bg-ink-800">
-                Markazni ulash
+              <a
+                href="#contact"
+                className="mt-8 inline-block rounded-xl bg-white px-6 py-3 font-semibold text-ink-950 transition hover:scale-105 hover:bg-slate-200 light:bg-ink-950 light:text-white light:hover:bg-ink-800"
+              >
+                {t.centersCta}
               </a>
             </div>
-            <CenterMockup />
+            <CenterMockup m={t.centerMockup} />
           </div>
         </Reveal>
       </section>
@@ -178,10 +212,10 @@ export default function Landing() {
       {/* ── FAQ ── */}
       <section id="faq" className="mx-auto max-w-3xl scroll-mt-20 px-4 pt-24">
         <Reveal>
-          <h2 className="text-center text-3xl font-bold tracking-tight text-white light:text-ink-950">Ko‘p beriladigan savollar</h2>
+          <h2 className="text-center text-3xl font-bold tracking-tight text-white light:text-ink-950">{t.faqTitle}</h2>
         </Reveal>
         <div className="mt-8 space-y-3">
-          {FAQ.map(([q, a], i) => (
+          {t.faq.map(([q, a], i) => (
             <Reveal key={q} delay={i * 60}>
               <FaqItem q={q} a={a} />
             </Reveal>
@@ -194,7 +228,7 @@ export default function Landing() {
         <Reveal className="rounded-3xl bg-gradient-to-r from-cyan-500 to-indigo-500 p-px">
           <div className="flex flex-col items-start justify-between gap-6 rounded-3xl bg-ink-900 p-8 sm:p-12 md:flex-row md:items-center light:bg-white">
             <div>
-              <h2 className="text-2xl font-bold text-white sm:text-3xl light:text-ink-950">Markazingizni ulashga tayyormisiz?</h2>
+              <h2 className="text-2xl font-bold text-white sm:text-3xl light:text-ink-950">{t.contactTitle}</h2>
               <p className="mt-2 text-slate-400 light:text-slate-600">
                 Telegram: @{CONTACT.telegram} · Tel: <span className="whitespace-nowrap">{CONTACT.phone}</span>
               </p>
@@ -203,9 +237,9 @@ export default function Landing() {
               href={`https://t.me/${CONTACT.telegram}`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-cyan-400 px-6 py-3 font-semibold text-ink-950 transition hover:scale-105 hover:bg-cyan-300"
+              className="btn-shine inline-flex shrink-0 items-center gap-2 rounded-xl bg-cyan-400 px-6 py-3 font-semibold text-ink-950 transition hover:scale-105 hover:bg-cyan-300"
             >
-              <TelegramIcon /> Telegramda yozish
+              <TelegramIcon /> {t.contactCta}
             </a>
           </div>
         </Reveal>
@@ -214,28 +248,72 @@ export default function Landing() {
       {/* ── Eng pastki CTA: Reading yechish ── */}
       <Reveal className="mx-auto mt-16 max-w-3xl px-4 text-center">
         <section>
-          <h2 className="text-2xl font-bold tracking-tight text-balance text-white sm:text-3xl light:text-ink-950">
-            Hoziroq birinchi reading testingizni yeching
-          </h2>
-          <p className="mt-3 text-slate-400 light:text-slate-600">
-            Ro‘yxatdan o‘tish shart emas — Telegram orqali 20 soniyada kirasiz va bepul test bilan boshlaysiz.
-          </p>
+          <h2 className="text-2xl font-bold tracking-tight text-balance text-white sm:text-3xl light:text-ink-950">{t.bottomCtaTitle}</h2>
+          <p className="mt-3 text-slate-400 light:text-slate-600">{t.bottomCtaDesc}</p>
           <Link
             to={cabinet}
-            className="mt-7 inline-flex items-center gap-2 rounded-xl bg-cyan-400 px-8 py-3.5 text-base font-semibold text-ink-950 transition hover:scale-105 hover:bg-cyan-300"
+            {...magneticBottom}
+            className="btn-shine mt-7 inline-flex items-center gap-2 rounded-xl bg-cyan-400 px-8 py-3.5 text-base font-semibold text-ink-950 transition-transform duration-200 ease-out hover:bg-cyan-300"
           >
-            <BookIcon width={20} height={20} /> Reading yechish
+            <BookIcon width={20} height={20} /> {t.bottomCtaBtn}
           </Link>
         </section>
       </Reveal>
 
-      <footer className="mt-16 border-t border-ink-700/60 light:border-slate-200">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-4 py-8 text-sm text-slate-500 sm:flex-row">
-          <Logo />
-          <span>© {new Date().getFullYear()} MockRead · IELTS & CEFR Reading mock platformasi</span>
-          <a href="https://www.axrordev.uz" target="_blank" rel="noreferrer" className="hover:text-cyan-400">
-            murodov.dev
-          </a>
+      {/* ── Footer ── */}
+      <footer className="relative mt-24 overflow-hidden border-t border-ink-700/60 bg-ink-900/40 light:border-slate-200 light:bg-slate-50">
+        <div className="animate-blob pointer-events-none absolute -bottom-32 left-1/2 h-72 w-[700px] -translate-x-1/2 rounded-full bg-indigo-500/10 blur-3xl" style={{ animationDelay: '-2s' }} />
+        <div className="relative mx-auto max-w-6xl px-4 py-14">
+          <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="lg:col-span-2">
+              <Logo />
+              <p className="mt-3 max-w-xs text-sm leading-relaxed text-slate-400 light:text-slate-600">{t.footerTagline}</p>
+            </div>
+            <div>
+              <h4 className="text-sm font-semibold text-white light:text-ink-950">{t.footerLinks}</h4>
+              <ul className="mt-3 space-y-2 text-sm text-slate-400 light:text-slate-600">
+                <li>
+                  <a href="#features" className="transition-colors hover:text-cyan-400">
+                    {t.nav.features}
+                  </a>
+                </li>
+                <li>
+                  <a href="#centers" className="transition-colors hover:text-cyan-400">
+                    {t.nav.centers}
+                  </a>
+                </li>
+                <li>
+                  <a href="#faq" className="transition-colors hover:text-cyan-400">
+                    {t.nav.faq}
+                  </a>
+                </li>
+              </ul>
+            </div>
+            <div>
+              <h4 className="text-sm font-semibold text-white light:text-ink-950">{t.footerContact}</h4>
+              <ul className="mt-3 space-y-2 text-sm text-slate-400 light:text-slate-600">
+                <li>
+                  <a
+                    href={`https://t.me/${CONTACT.telegram}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 transition-colors hover:text-cyan-400"
+                  >
+                    <TelegramIcon width={14} height={14} /> @{CONTACT.telegram}
+                  </a>
+                </li>
+                <li className="whitespace-nowrap">{CONTACT.phone}</li>
+              </ul>
+            </div>
+          </div>
+          <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-ink-700/60 pt-6 text-xs text-slate-500 sm:flex-row light:border-slate-200">
+            <span>
+              © {new Date().getFullYear()} MockRead · {t.footerTagline}
+            </span>
+            <a href="https://www.axrordev.uz" target="_blank" rel="noreferrer" className="transition-colors hover:text-cyan-400">
+              murodov.dev
+            </a>
+          </div>
         </div>
       </footer>
     </div>
@@ -257,7 +335,7 @@ function FaqItem({ q, a }: { q: string; a: string }) {
   )
 }
 
-function ExamMockup() {
+function ExamMockup({ examBand }: { examBand: string }) {
   return (
     <div className="fade-up hidden lg:block" style={{ animationDelay: '0.1s' }}>
       <div className="animate-float rotate-1 rounded-2xl border border-ink-600 bg-ink-900 shadow-2xl shadow-cyan-950/40">
@@ -303,13 +381,13 @@ function ExamMockup() {
         <div className="mt-1.5 text-sm text-white">
           ✅ IELTS Test 1 — Band <b>7.0</b>
         </div>
-        <div className="text-xs text-slate-500">31/40 to‘g‘ri · 54 daqiqa</div>
+        <div className="text-xs text-slate-500">{examBand}</div>
       </div>
     </div>
   )
 }
 
-function CenterMockup() {
+function CenterMockup({ m }: { m: { title: string; assignment: string; sample: string } }) {
   const rows = [
     ['Dilnoza R.', '7.5', 33],
     ['Javohir T.', '6.5', 28],
@@ -320,8 +398,8 @@ function CenterMockup() {
     <div className="self-center rounded-2xl border border-ink-600 bg-ink-950/70 p-5">
       <div className="flex items-center justify-between">
         <div>
-          <div className="text-sm font-semibold text-white">IELTS 7+ kechki guruh</div>
-          <div className="text-xs text-slate-500">Topshiriq: IELTS Test 1 · muddat 31.12</div>
+          <div className="text-sm font-semibold text-white">{m.title}</div>
+          <div className="text-xs text-slate-500">{m.assignment}</div>
         </div>
         <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-300">3/4</span>
       </div>
@@ -336,7 +414,7 @@ function CenterMockup() {
           </div>
         ))}
       </div>
-      <p className="mt-3 text-[11px] text-slate-600">Namuna ma’lumotlar</p>
+      <p className="mt-3 text-[11px] text-slate-600">{m.sample}</p>
     </div>
   )
 }
