@@ -33,7 +33,6 @@ import { useAuth } from './lib/auth'
 const studentNav = [
   { to: '/app', label: 'Bosh sahifa', icon: HomeIcon, end: true },
   { to: '/app/results', label: 'Natijalarim', icon: ChartIcon },
-  { to: '/app/groups', label: 'Guruhlarim', icon: UsersIcon },
 ]
 
 function CenterNav() {

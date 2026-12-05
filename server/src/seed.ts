@@ -8,7 +8,7 @@ import cefr1 from '../../shared/tests/cefr-1.ts'
 
 for (const [t, isFree] of [
   [ielts1, true],
-  [cefr1, false],
+  [cefr1, true],
 ] as const) {
   const exists = !!getTestRow(t.id)
   upsertTest(t, exists ? {} : { isFree, published: true })

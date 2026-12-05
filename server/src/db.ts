@@ -250,7 +250,7 @@ export const seedIfEmpty = () => {
   const { c } = db.prepare('SELECT COUNT(*) c FROM tests').get() as { c: number }
   if (c > 0) return false
   upsertTest(ielts1, { isFree: true, published: true })
-  upsertTest(cefr1, { isFree: false, published: true })
+  upsertTest(cefr1, { isFree: true, published: true })
   return true
 }
 
