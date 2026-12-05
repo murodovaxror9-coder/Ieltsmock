@@ -74,3 +74,52 @@ mark.hl:hover {
 .fade-up {
   animation: fade-up 0.35s ease both;
 }
+
+/* Suzib turadigan elementlar (mockup kartalari) — sahifa statik ko'rinmasligi uchun */
+@keyframes float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+.animate-float {
+  animation: float 6s ease-in-out infinite;
+}
+.animate-float-slow {
+  animation: float 8s ease-in-out infinite;
+  animation-delay: 1s;
+}
+
+/* Fonda sekin "nafas oladigan" gradient blob */
+@keyframes blob {
+  0%,
+  100% {
+    transform: translate(-50%, 0) scale(1);
+    opacity: 0.6;
+  }
+  50% {
+    transform: translate(-50%, 24px) scale(1.12);
+    opacity: 0.9;
+  }
+}
+.animate-blob {
+  animation: blob 9s ease-in-out infinite;
+}
+
+/* Gradient matnlarda sekin o'tish */
+@keyframes gradient-shift {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+.animate-gradient-text {
+  background-size: 200% auto;
+  animation: gradient-shift 4s ease-in-out infinite;
+}
