@@ -22,12 +22,12 @@ const verifyLimiter = rateLimit({
   message: { error: 'Juda ko‘p urinish. 10 daqiqadan keyin qayta urinib ko‘ring.' },
 })
 
-r.post('/auth/verify', verifyLimiter, (req, res) => {
+r.post('/auth/verify', verifyLimiter, async (req, res) => {
   const { code } = z.object({ code: z.string().min(6).max(12) }).parse(req.body)
-  const user = consumeLoginCode(code)
+  const user = await consumeLoginCode(code)
   if (!user) throw new HttpError(400, 'Kod noto‘g‘ri yoki muddati o‘tgan. Botdan yangi kod oling.')
   if (user.blocked) throw new HttpError(403, 'Hisobingiz bloklangan')
-  res.json({ token: signToken(user.id), user: buildMe(user) })
+  res.json({ token: signToken(user.id), user: await buildMe(user) })
 })
 
 /**
@@ -35,19 +35,19 @@ r.post('/auth/verify', verifyLimiter, (req, res) => {
  * Production'da bu endpoint umuman mavjud emas.
  */
 if (env.devLogin) {
-  r.post('/auth/dev-code', (req, res) => {
+  r.post('/auth/dev-code', async (req, res) => {
     const body = z
       .object({ telegramId: z.string().min(1), firstName: z.string().min(1), phone: z.string().optional() })
       .parse(req.body)
-    const user = upsertTelegramUser(body)
-    const out = createLoginCode(user.id)
+    const user = await upsertTelegramUser(body)
+    const out = await createLoginCode(user.id)
     if ('waitSec' in out) throw new HttpError(429, `${out.waitSec} soniyadan keyin urinib ko‘ring`)
     res.json({ code: out.code })
   })
 }
 
-r.get('/auth/me', requireAuth, (req, res) => {
-  res.json(buildMe(req.user!))
+r.get('/auth/me', requireAuth, async (req, res) => {
+  res.json(await buildMe(req.user!))
 })
 
 export default r

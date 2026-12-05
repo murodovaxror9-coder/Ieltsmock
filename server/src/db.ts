@@ -1,6 +1,4 @@
-import Database from 'better-sqlite3'
-import fs from 'node:fs'
-import path from 'node:path'
+import { createClient, type InArgs, type Row } from '@libsql/client'
 import { env } from './env.ts'
 import type { MockTest, Role, TestMeta, User } from '../../shared/types.ts'
 import { getKeys } from '../../shared/scoring.ts'
@@ -15,13 +13,56 @@ import cefrC2 from '../../shared/tests/cefr-c2-1.ts'
 import cefrAdditional from '../../shared/tests/cefr-additional.ts'
 import ieltsAdditional from '../../shared/tests/ielts-additional.ts'
 
-fs.mkdirSync(path.dirname(env.dbFile), { recursive: true })
+const client = createClient({ url: env.tursoUrl, authToken: env.tursoAuthToken })
 
-export const db = new Database(env.dbFile)
-db.pragma('journal_mode = WAL')
-db.pragma('foreign_keys = ON')
+/**
+ * better-sqlite3'ning `db.prepare(sql).get/all/run(...)` uslubini saqlab qolish uchun yupqa
+ * moslashtiruvchi (adapter) — lekin tarmoq orqali ishlagani uchun natijalar Promise qaytaradi.
+ * Shu tufayli barcha chaqiruv joylarida oldiga `await` qo'yilgan, xolos — SQL va parametrlar
+ * aynan bir xil qolgan.
+ */
+function toArgs(params: unknown[]): InArgs | undefined {
+  if (params.length === 0) return undefined
+  if (params.length === 1 && params[0] !== null && typeof params[0] === 'object' && !Array.isArray(params[0])) {
+    return params[0] as Record<string, never>
+  }
+  return params as InArgs
+}
 
-db.exec(`
+function rowToObject(row: Row, columns: readonly string[]): Record<string, unknown> {
+  const obj: Record<string, unknown> = {}
+  for (const col of columns) obj[col] = row[col]
+  return obj
+}
+
+export const db = {
+  prepare(sql: string) {
+    return {
+      // Natija turi chaqiruv joylarida `as Foo[]` bilan aniqlashtiriladi (better-sqlite3'dagidek)
+      async get(...params: unknown[]): Promise<any> {
+        const rs = await client.execute({ sql, args: toArgs(params) })
+        return rs.rows[0] ? rowToObject(rs.rows[0], rs.columns) : undefined
+      },
+      async all(...params: unknown[]): Promise<any[]> {
+        const rs = await client.execute({ sql, args: toArgs(params) })
+        return rs.rows.map((r) => rowToObject(r, rs.columns))
+      },
+      async run(...params: unknown[]) {
+        const rs = await client.execute({ sql, args: toArgs(params) })
+        return { changes: rs.rowsAffected, lastInsertRowid: Number(rs.lastInsertRowid ?? 0) }
+      },
+    }
+  },
+  /** Oddiy ketma-ket bajarish (haqiqiy interaktiv tranzaksiya emas — admin paneli uchun yetarli) */
+  async transaction<T>(fn: () => Promise<T>): Promise<T> {
+    return fn()
+  },
+}
+
+/* ───────────── Sxema ───────────── */
+
+export const migrate = () =>
+  client.executeMultiple(`
 CREATE TABLE IF NOT EXISTS centers (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   name        TEXT NOT NULL,
@@ -153,11 +194,11 @@ export const toUser = (r: UserRow): User => ({
   lastLoginAt: iso(r.last_login_at),
 })
 
-export const getUserById = (id: number) => db.prepare('SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined
-export const getUserByTelegram = (tgId: string) =>
-  db.prepare('SELECT * FROM users WHERE telegram_id = ?').get(tgId) as UserRow | undefined
-export const getUserByPhone = (phone: string) =>
-  db.prepare('SELECT * FROM users WHERE phone = ?').get(normalizePhone(phone)) as UserRow | undefined
+export const getUserById = async (id: number) => (await db.prepare('SELECT * FROM users WHERE id = ?').get(id)) as UserRow | undefined
+export const getUserByTelegram = async (tgId: string) =>
+  (await db.prepare('SELECT * FROM users WHERE telegram_id = ?').get(tgId)) as UserRow | undefined
+export const getUserByPhone = async (phone: string) =>
+  (await db.prepare('SELECT * FROM users WHERE phone = ?').get(normalizePhone(phone))) as UserRow | undefined
 
 export const normalizePhone = (p: string) => p.replace(/\D/g, '')
 
@@ -175,23 +216,23 @@ export interface CenterRow {
   created_at: number
 }
 
-export const getCenter = (id: number) => db.prepare('SELECT * FROM centers WHERE id = ?').get(id) as CenterRow | undefined
+export const getCenter = async (id: number) => (await db.prepare('SELECT * FROM centers WHERE id = ?').get(id)) as CenterRow | undefined
 
 export const centerIsActive = (c: CenterRow | undefined) => !!c && !!c.active && (!c.expires_at || c.expires_at > now())
 
 /** Foydalanuvchi barcha (pullik) testlarga kira oladimi */
-export const hasFullAccess = (u: UserRow) => {
+export const hasFullAccess = async (u: UserRow) => {
   if (u.role === 'ADMIN') return true
   if (u.premium_until && u.premium_until > now()) return true
-  if (u.center_id && centerIsActive(getCenter(u.center_id))) return true
-  const rows = db
+  if (u.center_id && centerIsActive(await getCenter(u.center_id))) return true
+  const rows = (await db
     .prepare(
       `SELECT c.* FROM group_members gm
        JOIN study_groups g ON g.id = gm.group_id
        JOIN centers c ON c.id = g.center_id
        WHERE gm.user_id = ?`,
     )
-    .all(u.id) as CenterRow[]
+    .all(u.id)) as CenterRow[]
   return rows.some(centerIsActive)
 }
 
@@ -226,50 +267,52 @@ export const toTestMeta = (r: TestRow): TestMeta => ({
   partCount: r.part_count,
 })
 
-export const getTestRow = (id: string) => db.prepare('SELECT * FROM tests WHERE id = ?').get(id) as TestRow | undefined
+export const getTestRow = async (id: string) => (await db.prepare('SELECT * FROM tests WHERE id = ?').get(id)) as TestRow | undefined
 export const parseTest = (r: TestRow) => JSON.parse(r.data) as MockTest
 
-export const upsertTest = (t: MockTest, opts: { isFree?: boolean; published?: boolean } = {}) => {
-  const existing = getTestRow(t.id)
+export const upsertTest = async (t: MockTest, opts: { isFree?: boolean; published?: boolean } = {}) => {
+  const existing = await getTestRow(t.id)
   const ts = now()
-  db.prepare(
-    `INSERT INTO tests (id, exam, title, description, duration_min, level, is_free, published, question_count, part_count, data, created_at, updated_at)
+  await db
+    .prepare(
+      `INSERT INTO tests (id, exam, title, description, duration_min, level, is_free, published, question_count, part_count, data, created_at, updated_at)
      VALUES (@id, @exam, @title, @description, @duration_min, @level, @is_free, @published, @question_count, @part_count, @data, @ts, @ts)
      ON CONFLICT(id) DO UPDATE SET exam=@exam, title=@title, description=@description, duration_min=@duration_min, level=@level,
        is_free=@is_free, published=@published, question_count=@question_count, part_count=@part_count, data=@data, updated_at=@ts`,
-  ).run({
-    id: t.id,
-    exam: t.exam,
-    title: t.title,
-    description: t.description ?? '',
-    duration_min: t.durationMin,
-    level: t.level ?? null,
-    is_free: (opts.isFree ?? !!existing?.is_free) ? 1 : 0,
-    published: (opts.published ?? (existing ? !!existing.published : true)) ? 1 : 0,
-    question_count: getKeys(t).length,
-    part_count: t.parts.length,
-    data: JSON.stringify(t),
-    ts,
-  })
+    )
+    .run({
+      id: t.id,
+      exam: t.exam,
+      title: t.title,
+      description: t.description ?? '',
+      duration_min: t.durationMin,
+      level: t.level ?? null,
+      is_free: (opts.isFree ?? !!existing?.is_free) ? 1 : 0,
+      published: (opts.published ?? (existing ? !!existing.published : true)) ? 1 : 0,
+      question_count: getKeys(t).length,
+      part_count: t.parts.length,
+      data: JSON.stringify(t),
+      ts,
+    })
 }
 
 /** Birinchi ishga tushishda namunaviy testlarni qo'shish */
-export const seedIfEmpty = () => {
-  const { c } = db.prepare('SELECT COUNT(*) c FROM tests').get() as { c: number }
+export const seedIfEmpty = async () => {
+  const { c } = (await db.prepare('SELECT COUNT(*) c FROM tests').get()) as { c: number }
   if (c > 0) return false
-  upsertTest(ielts1, { isFree: true, published: true })
-  upsertTest(cefr1, { isFree: true, published: true })
+  await upsertTest(ielts1, { isFree: true, published: true })
+  await upsertTest(cefr1, { isFree: true, published: true })
   for (const test of [cefrA2, cefrB1, cefrB2, cefrC1, cefrC2, ielts2, ...cefrAdditional, ...ieltsAdditional]) {
-    upsertTest(test, { isFree: true, published: true })
+    await upsertTest(test, { isFree: true, published: true })
   }
   return true
 }
 
 /** 6 belgili guruh taklif kodi (adashtiradigan 0/O, 1/I yo'q) */
-export const makeInviteCode = () => {
+export const makeInviteCode = async () => {
   const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
   for (;;) {
     const code = Array.from({ length: 6 }, () => abc[Math.floor(Math.random() * abc.length)]).join('')
-    if (!db.prepare('SELECT 1 FROM study_groups WHERE invite_code = ?').get(code)) return code
+    if (!(await db.prepare('SELECT 1 FROM study_groups WHERE invite_code = ?').get(code))) return code
   }
 }

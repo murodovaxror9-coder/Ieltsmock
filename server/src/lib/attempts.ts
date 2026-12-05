@@ -22,7 +22,7 @@ export interface AttemptRow {
 /** Taymer tugagandan keyin qabul qilinadigan qo'shimcha vaqt (tarmoq kechikishi uchun) */
 const GRACE_MS = 90 * 1000
 
-export const getAttempt = (id: string) => db.prepare('SELECT * FROM attempts WHERE id = ?').get(id) as AttemptRow | undefined
+export const getAttempt = async (id: string) => (await db.prepare('SELECT * FROM attempts WHERE id = ?').get(id)) as AttemptRow | undefined
 
 export const deadlineOf = (a: AttemptRow, t: TestRow) => a.started_at + t.duration_min * 60 * 1000
 
@@ -38,49 +38,52 @@ export const sanitizeAnswers = (raw: unknown): Answers => {
 }
 
 /** Urinishni yakunlash va baholash */
-export const finalizeAttempt = (a: AttemptRow, answers: Answers, finishedAt = now()) => {
-  const row = getTestRow(a.test_id)!
+export const finalizeAttempt = async (a: AttemptRow, answers: Answers, finishedAt = now()) => {
+  const row = (await getTestRow(a.test_id))!
   const test = parseTest(row)
   const r = scoreTest(test, answers)
   const deadline = deadlineOf(a, row)
   const end = Math.min(finishedAt, deadline)
-  db.prepare(
-    `UPDATE attempts SET finished_at = ?, answers = ?, correct = ?, total = ?, grade = ?, scaled = ?, time_spent_sec = ?
+  await db
+    .prepare(
+      `UPDATE attempts SET finished_at = ?, answers = ?, correct = ?, total = ?, grade = ?, scaled = ?, time_spent_sec = ?
      WHERE id = ? AND finished_at IS NULL`,
-  ).run(end, JSON.stringify(answers), r.correct, r.total, r.grade, r.scaled ?? null, Math.round((end - a.started_at) / 1000), a.id)
-  return getAttempt(a.id)!
+    )
+    .run(end, JSON.stringify(answers), r.correct, r.total, r.grade, r.scaled ?? null, Math.round((end - a.started_at) / 1000), a.id)
+  return (await getAttempt(a.id))!
 }
 
 /**
  * Test boshlash. Shu test bo'yicha tugallanmagan urinish bo'lsa — davom ettiriladi.
  * Muddati o'tib ketgan urinishlar saqlangan javoblar bilan avtomatik yakunlanadi.
  */
-export const startAttempt = (userId: number, test: TestRow, assignmentId: number | null) => {
-  const open = db
+export const startAttempt = async (userId: number, test: TestRow, assignmentId: number | null) => {
+  const open = (await db
     .prepare('SELECT * FROM attempts WHERE user_id = ? AND test_id = ? AND finished_at IS NULL ORDER BY started_at DESC')
-    .all(userId, test.id) as AttemptRow[]
+    .all(userId, test.id)) as AttemptRow[]
   for (const a of open) {
     if (deadlineOf(a, test) + GRACE_MS > now()) return a
-    finalizeAttempt(a, JSON.parse(a.answers), deadlineOf(a, test))
+    await finalizeAttempt(a, JSON.parse(a.answers), deadlineOf(a, test))
   }
   const id = crypto.randomBytes(9).toString('base64url')
-  db.prepare('INSERT INTO attempts (id, user_id, test_id, assignment_id, started_at) VALUES (?, ?, ?, ?, ?)').run(
+  await db.prepare('INSERT INTO attempts (id, user_id, test_id, assignment_id, started_at) VALUES (?, ?, ?, ?, ?)').run(
     id,
     userId,
     test.id,
     assignmentId,
     now(),
   )
-  return getAttempt(id)!
+  return (await getAttempt(id))!
 }
 
 export const isLate = (a: AttemptRow, t: TestRow) => now() > deadlineOf(a, t) + GRACE_MS
 
-export const toSummary = (a: AttemptRow & { test_title?: string; exam?: string }): AttemptSummary => ({
+/** Diqqat: barcha chaqiruv joylarida `a.test_title`/`a.exam` JOIN orqali oldindan beriladi */
+export const toSummary = (a: AttemptRow & { test_title: string; exam: string }): AttemptSummary => ({
   id: a.id,
   testId: a.test_id,
-  testTitle: a.test_title ?? getTestRow(a.test_id)?.title ?? a.test_id,
-  exam: (a.exam ?? getTestRow(a.test_id)?.exam ?? 'IELTS') as AttemptSummary['exam'],
+  testTitle: a.test_title,
+  exam: a.exam as AttemptSummary['exam'],
   correct: a.correct ?? 0,
   total: a.total ?? 0,
   grade: a.grade ?? '—',
@@ -89,12 +92,12 @@ export const toSummary = (a: AttemptRow & { test_title?: string; exam?: string }
   finishedAt: iso(a.finished_at)!,
 })
 
-export const buildResult = (a: AttemptRow): AttemptResult => {
-  const row = getTestRow(a.test_id)!
+export const buildResult = async (a: AttemptRow): Promise<AttemptResult> => {
+  const row = (await getTestRow(a.test_id))!
   const test = parseTest(row)
   const answers = JSON.parse(a.answers) as Answers
   const score = scoreTest(test, answers)
-  const u = getUserById(a.user_id)!
+  const u = (await getUserById(a.user_id))!
   return {
     ...toSummary({ ...a, test_title: row.title, exam: row.exam }),
     user: { id: u.id, firstName: u.first_name, lastName: u.last_name },
@@ -104,9 +107,9 @@ export const buildResult = (a: AttemptRow): AttemptResult => {
 }
 
 /** Natijani talabaga (va topshiriq bo'lsa — o'qituvchiga) Telegramda yuborish */
-export const notifyResult = (a: AttemptRow) => {
-  const u = getUserById(a.user_id)
-  const t = getTestRow(a.test_id)
+export const notifyResult = async (a: AttemptRow) => {
+  const u = await getUserById(a.user_id)
+  const t = await getTestRow(a.test_id)
   if (!u || !t) return
   const label = t.exam === 'IELTS' ? `Band <b>${a.grade}</b>` : `Daraja <b>${a.grade}</b> (${a.scaled}/75)`
   void notify(
@@ -114,14 +117,14 @@ export const notifyResult = (a: AttemptRow) => {
     `✅ <b>${escapeHtml(t.title)}</b>\n${label} · ${a.correct}/${a.total} to‘g‘ri\n⏱ ${Math.round((a.time_spent_sec ?? 0) / 60)} daqiqa`,
   )
   if (a.assignment_id) {
-    const teacher = db
+    const teacher = (await db
       .prepare(
         `SELECT u.telegram_id, g.name FROM assignments asg
          JOIN study_groups g ON g.id = asg.group_id
          JOIN users u ON u.id = COALESCE(g.teacher_id, asg.created_by)
          WHERE asg.id = ?`,
       )
-      .get(a.assignment_id) as { telegram_id: string; name: string } | undefined
+      .get(a.assignment_id)) as { telegram_id: string; name: string } | undefined
     if (teacher) {
       void notify(
         teacher.telegram_id,

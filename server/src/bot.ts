@@ -42,8 +42,8 @@ export const createBot = (token: string, botInfo?: BotConfig<Context>['botInfo']
   /** "Guruh kodini yuboring" holatidagi foydalanuvchilar */
   const awaitingJoin = new Set<string>()
 
-  const registered = (ctx: Context): UserRow | undefined => {
-    const u = getUserByTelegram(String(ctx.from!.id))
+  const registered = async (ctx: Context): Promise<UserRow | undefined> => {
+    const u = await getUserByTelegram(String(ctx.from!.id))
     return u?.phone ? u : undefined
   }
 
@@ -55,7 +55,7 @@ export const createBot = (token: string, botInfo?: BotConfig<Context>['botInfo']
 
   const doJoin = async (ctx: Context, user: UserRow, code: string) => {
     try {
-      const { group, center } = joinGroupByCode(user, code)
+      const { group, center } = await joinGroupByCode(user, code)
       await ctx.reply(`✅ Siz <b>${escapeHtml(center.name)}</b> markazining «${escapeHtml(group.name)}» guruhiga qo‘shildingiz!`, {
         parse_mode: 'HTML',
         reply_markup: menu(),
@@ -66,10 +66,10 @@ export const createBot = (token: string, botInfo?: BotConfig<Context>['botInfo']
   }
 
   const sendCode = async (ctx: Context) => {
-    const user = registered(ctx)
+    const user = await registered(ctx)
     if (!user) return askContact(ctx)
     if (user.blocked) return ctx.reply('⛔ Hisobingiz bloklangan.')
-    const out = createLoginCode(user.id)
+    const out = await createLoginCode(user.id)
     if ('waitSec' in out) return ctx.reply(`⏳ Yangi kodni ${out.waitSec} soniyadan keyin olishingiz mumkin.`)
     const kb = canLink ? new InlineKeyboard().url('🌐 Saytga kirish', `${env.webUrl}/login?code=${out.code}`) : undefined
     await ctx.reply(
@@ -81,7 +81,7 @@ export const createBot = (token: string, botInfo?: BotConfig<Context>['botInfo']
   pm.command('start', async (ctx) => {
     const payload = ctx.match?.trim() ?? ''
     const joinCode = payload.startsWith('join_') ? payload.slice(5) : ''
-    const user = registered(ctx)
+    const user = await registered(ctx)
     if (!user) {
       if (joinCode) pendingJoin.set(String(ctx.from.id), joinCode)
       return askContact(ctx)
@@ -100,7 +100,7 @@ export const createBot = (token: string, botInfo?: BotConfig<Context>['botInfo']
     if (c.user_id !== ctx.from.id) {
       return ctx.reply('Iltimos, pastdagi tugma orqali o‘zingizning raqamingizni yuboring.', { reply_markup: contactKeyboard() })
     }
-    const user = upsertTelegramUser({
+    const user = await upsertTelegramUser({
       telegramId: String(ctx.from.id),
       firstName: ctx.from.first_name,
       lastName: ctx.from.last_name,
@@ -123,14 +123,14 @@ export const createBot = (token: string, botInfo?: BotConfig<Context>['botInfo']
   pm.hears(BTN.code, sendCode)
 
   const showResults = async (ctx: Context) => {
-    const user = registered(ctx)
+    const user = await registered(ctx)
     if (!user) return askContact(ctx)
-    const rows = db
+    const rows = (await db
       .prepare(
         `SELECT a.grade, a.correct, a.total, a.finished_at, t.title FROM attempts a JOIN tests t ON t.id = a.test_id
          WHERE a.user_id = ? AND a.finished_at IS NOT NULL ORDER BY a.finished_at DESC LIMIT 8`,
       )
-      .all(user.id) as { grade: string; correct: number; total: number; finished_at: number; title: string }[]
+      .all(user.id)) as { grade: string; correct: number; total: number; finished_at: number; title: string }[]
     if (!rows.length) return ctx.reply('Hali birorta test ishlamagansiz. Saytga kirib birinchi testni boshlang! 🚀')
     const lines = rows.map(
       (r) =>
@@ -142,14 +142,14 @@ export const createBot = (token: string, botInfo?: BotConfig<Context>['botInfo']
   pm.hears(BTN.results, showResults)
 
   const askJoin = async (ctx: Context) => {
-    if (!registered(ctx)) return askContact(ctx)
+    if (!(await registered(ctx))) return askContact(ctx)
     awaitingJoin.add(String(ctx.from!.id))
     await ctx.reply('Guruh kodini yuboring (masalan: <code>K7QH2M</code>). Kodni o‘qituvchingizdan oling.', { parse_mode: 'HTML' })
   }
   pm.hears(BTN.join, askJoin)
   pm.command('join', async (ctx) => {
     const code = ctx.match?.trim()
-    const user = registered(ctx)
+    const user = await registered(ctx)
     if (!user) return askContact(ctx)
     if (!code) return askJoin(ctx)
     await doJoin(ctx, user, code)
@@ -174,7 +174,7 @@ export const createBot = (token: string, botInfo?: BotConfig<Context>['botInfo']
   pm.on('message:text', async (ctx) => {
     const id = String(ctx.from.id)
     const text = ctx.message.text.trim()
-    const user = registered(ctx)
+    const user = await registered(ctx)
     if (!user) return askContact(ctx)
     if (awaitingJoin.has(id) || /^[A-Za-z0-9]{6}$/.test(text)) {
       awaitingJoin.delete(id)
