@@ -12,6 +12,7 @@ import cefrB2 from '../../shared/tests/cefr-b2-1.ts'
 import cefrC1 from '../../shared/tests/cefr-c1-1.ts'
 import cefrC2 from '../../shared/tests/cefr-c2-1.ts'
 import additionalCefrTests from '../../shared/tests/cefr-additional.ts'
+import additionalIeltsTests from '../../shared/tests/ielts-additional.ts'
 
 const allTests = [
   ielts1,
@@ -23,6 +24,7 @@ const allTests = [
   cefrC2,
   ielts2,
   ...additionalCefrTests,
+  ...additionalIeltsTests,
 ]
 
 for (const [t, isFree] of allTests.map((test) => [test, true] as const)) {

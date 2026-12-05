@@ -13,6 +13,7 @@ import cefrB2 from '../../shared/tests/cefr-b2-1.ts'
 import cefrC1 from '../../shared/tests/cefr-c1-1.ts'
 import cefrC2 from '../../shared/tests/cefr-c2-1.ts'
 import cefrAdditional from '../../shared/tests/cefr-additional.ts'
+import ieltsAdditional from '../../shared/tests/ielts-additional.ts'
 
 fs.mkdirSync(path.dirname(env.dbFile), { recursive: true })
 
@@ -258,7 +259,7 @@ export const seedIfEmpty = () => {
   if (c > 0) return false
   upsertTest(ielts1, { isFree: true, published: true })
   upsertTest(cefr1, { isFree: true, published: true })
-  for (const test of [cefrA2, cefrB1, cefrB2, cefrC1, cefrC2, ielts2, ...cefrAdditional]) {
+  for (const test of [cefrA2, cefrB1, cefrB2, cefrC1, cefrC2, ielts2, ...cefrAdditional, ...ieltsAdditional]) {
     upsertTest(test, { isFree: true, published: true })
   }
   return true
