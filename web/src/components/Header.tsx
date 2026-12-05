@@ -6,7 +6,7 @@ export function Logo({ to = '/' }: { to?: string }) {
       <span className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-cyan-400 to-indigo-500 text-sm font-black text-ink-950">
         M
       </span>
-      <span className="text-lg font-bold tracking-tight text-white">
+      <span className="text-lg font-bold tracking-tight text-white light:text-ink-950">
         Mock<span className="text-cyan-400">Read</span>
       </span>
     </Link>
