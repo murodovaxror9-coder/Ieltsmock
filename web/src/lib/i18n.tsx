@@ -1,20 +1,30 @@
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 
 export type Lang = 'uz' | 'en'
 
 const KEY = 'mockread-lang'
 
-/** Landing sahifasiga xos til holati — boshqa panellarga ta'sir qilmaydi. */
-export function useLang() {
-  const [lang, setLang] = useState<Lang>(() => {
-    try {
-      const saved = localStorage.getItem(KEY)
-      if (saved === 'uz' || saved === 'en') return saved
-    } catch {
-      /* xomush */
-    }
-    return 'uz'
-  })
+function readInitial(): Lang {
+  try {
+    const saved = localStorage.getItem(KEY)
+    if (saved === 'uz' || saved === 'en') return saved
+  } catch {
+    /* xomush */
+  }
+  return 'uz'
+}
+
+interface LangValue {
+  lang: Lang
+  toggle: () => void
+  t: (typeof dict)[Lang]
+}
+
+const LangContext = createContext<LangValue | null>(null)
+
+/** Butun ilova bo'ylab umumiy til holati — Landing, Login va panel chrome'da ishlatiladi. */
+export function LangProvider({ children }: { children: ReactNode }) {
+  const [lang, setLang] = useState<Lang>(readInitial)
 
   useEffect(() => {
     try {
@@ -24,7 +34,14 @@ export function useLang() {
     }
   }, [lang])
 
-  return { lang, toggle: () => setLang((l) => (l === 'uz' ? 'en' : 'uz')) }
+  const value: LangValue = { lang, toggle: () => setLang((l) => (l === 'uz' ? 'en' : 'uz')), t: dict[lang] }
+  return <LangContext.Provider value={value}>{children}</LangContext.Provider>
+}
+
+export function useLang() {
+  const ctx = useContext(LangContext)
+  if (!ctx) throw new Error('useLang() LangProvider ichida chaqirilishi kerak')
+  return ctx
 }
 
 export const dict = {
@@ -92,6 +109,32 @@ export const dict = {
     footerLinks: 'Havolalar',
     footerContact: 'Aloqa',
     examBand: '31/40 to‘g‘ri · 54 daqiqa',
+
+    /* ── Login sahifasi ── */
+    login: {
+      title: 'Tizimga kirish',
+      subtitle: 'Telegram botdan olingan 6 xonali kodni kiriting',
+      step1Pre: 'Botni oching',
+      step1Post: 'va telefon raqamingizni yuboring',
+      step2: '«🔑 Kirish kodi» tugmasini bosing',
+      step3: 'Kelgan kodni pastga kiriting',
+      openBot: 'Botni ochish',
+      codeLabel: 'Kod raqami',
+      submit: 'Kirish',
+      backHome: '← Bosh sahifaga qaytish',
+      devTitle: 'Dev login (bot’siz sinov)',
+      devTelegramId: 'Telegram ID',
+      devName: 'Ism',
+      devPhone: 'Telefon',
+      devSubmit: 'Kod olish va kirish',
+    },
+    /* ── Panel chrome (sidebar) ── */
+    panel: {
+      switchStudent: 'Talaba paneli',
+      switchCenter: 'Markaz paneli',
+      switchAdmin: 'Admin panel',
+      logout: 'Chiqish',
+    },
   },
   en: {
     nav: { features: 'Features', centers: 'For centers', faq: 'FAQ', login: 'Log in', cabinet: 'Dashboard' },
@@ -157,5 +200,31 @@ export const dict = {
     footerLinks: 'Links',
     footerContact: 'Contact',
     examBand: '31/40 correct · 54 min',
+
+    /* ── Login page ── */
+    login: {
+      title: 'Log in',
+      subtitle: 'Enter the 6-digit code from the Telegram bot',
+      step1Pre: 'Open the bot',
+      step1Post: 'and send your phone number',
+      step2: 'Tap the "🔑 Login code" button',
+      step3: 'Enter the code you receive below',
+      openBot: 'Open the bot',
+      codeLabel: 'Code digit',
+      submit: 'Log in',
+      backHome: '← Back to home',
+      devTitle: 'Dev login (test without the bot)',
+      devTelegramId: 'Telegram ID',
+      devName: 'Name',
+      devPhone: 'Phone',
+      devSubmit: 'Get code & log in',
+    },
+    /* ── Panel chrome (sidebar) ── */
+    panel: {
+      switchStudent: 'Student panel',
+      switchCenter: 'Center panel',
+      switchAdmin: 'Admin panel',
+      logout: 'Log out',
+    },
   },
 } as const

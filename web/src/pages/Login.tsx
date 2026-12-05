@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { Logo } from '../components/Header'
-import { TelegramIcon } from '../components/Icons'
+import { GlobeIcon, TelegramIcon } from '../components/Icons'
 import { Button, Field, Input, errText, useApi } from '../components/ui'
 import { api } from '../lib/api'
 import { homeFor, useAuth } from '../lib/auth'
+import { useLang } from '../lib/i18n'
 
 interface Config {
   botUsername: string
@@ -15,6 +16,8 @@ const LEN = 6
 
 export default function Login() {
   const { user, login } = useAuth()
+  const { lang, toggle: toggleLang, t: tAll } = useLang()
+  const t = tAll.login
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const { data: config } = useApi<Config>('/config')
@@ -82,27 +85,38 @@ export default function Login() {
     <div className="relative grid min-h-full place-items-center px-4 py-12">
       <div className="pointer-events-none absolute top-0 left-1/2 h-[400px] w-[700px] -translate-x-1/2 rounded-full bg-cyan-500/10 blur-3xl" />
       <div className="fade-up relative w-full max-w-md">
-        <div className="mb-8 flex justify-center">
+        <div className="mb-8 flex items-center justify-between">
+          <div className="w-9" />
           <Logo />
+          <button
+            type="button"
+            onClick={toggleLang}
+            aria-label="Language"
+            title={lang === 'uz' ? 'English' : 'O‘zbekcha'}
+            className="flex h-9 items-center gap-1.5 rounded-xl border border-ink-600 px-2.5 text-xs font-bold text-slate-300 transition hover:bg-ink-800"
+          >
+            <GlobeIcon width={15} height={15} /> {lang.toUpperCase()}
+          </button>
         </div>
         <div className="rounded-2xl border border-ink-700 bg-ink-900 p-7 shadow-2xl shadow-black/40">
-          <h1 className="text-center text-2xl font-bold text-white">Tizimga kirish</h1>
-          <p className="mt-2 text-center text-sm text-slate-400">Telegram botdan olingan 6 xonali kodni kiriting</p>
+          <h1 className="text-center text-2xl font-bold text-white">{t.title}</h1>
+          <p className="mt-2 text-center text-sm text-slate-400">{t.subtitle}</p>
 
           <ol className="mt-6 space-y-2.5 text-sm text-slate-300">
             <li className="flex gap-3">
               <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-ink-700 text-xs font-bold">1</span>
               <span>
-                Botni oching{bot && <b className="text-white"> @{bot}</b>} va telefon raqamingizni yuboring
+                {t.step1Pre}
+                {bot && <b className="text-white"> @{bot}</b>} {t.step1Post}
               </span>
             </li>
             <li className="flex gap-3">
               <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-ink-700 text-xs font-bold">2</span>
-              <span>«🔑 Kirish kodi» tugmasini bosing</span>
+              <span>{t.step2}</span>
             </li>
             <li className="flex gap-3">
               <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-ink-700 text-xs font-bold">3</span>
-              <span>Kelgan kodni pastga kiriting</span>
+              <span>{t.step3}</span>
             </li>
           </ol>
 
@@ -113,7 +127,7 @@ export default function Login() {
               rel="noreferrer"
               className="mt-6 flex items-center justify-center gap-2 rounded-xl bg-[#229ED9] py-3 font-semibold text-white transition hover:bg-[#1c8dc2]"
             >
-              <TelegramIcon /> Botni ochish
+              <TelegramIcon /> {t.openBot}
             </a>
           )}
 
@@ -135,7 +149,7 @@ export default function Login() {
                   inputMode="numeric"
                   autoComplete={i === 0 ? 'one-time-code' : 'off'}
                   maxLength={LEN}
-                  aria-label={`Kod raqami ${i + 1}`}
+                  aria-label={`${t.codeLabel} ${i + 1}`}
                   onChange={(e) => setAt(i, e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Backspace' && !d && i > 0) refs.current[i - 1]?.focus()
@@ -149,16 +163,16 @@ export default function Login() {
             </div>
             {error && <p className="mt-3 text-center text-sm text-rose-300">{error}</p>}
             <Button type="submit" className="mt-5 w-full" loading={busy} disabled={digits.join('').length !== LEN}>
-              Kirish
+              {t.submit}
             </Button>
           </form>
         </div>
 
-        {config?.devLogin && <DevLogin onCode={(c) => void submit(c)} />}
+        {config?.devLogin && <DevLogin onCode={(c) => void submit(c)} t={t} />}
 
         <p className="mt-6 text-center text-sm text-slate-500">
           <Link to="/" className="hover:text-slate-300">
-            ← Bosh sahifaga qaytish
+            {t.backHome}
           </Link>
         </p>
       </div>
@@ -167,22 +181,22 @@ export default function Login() {
 }
 
 /** Faqat lokal ishlab chiqish uchun (server DEV_LOGIN=true bo'lganda ko'rinadi) */
-function DevLogin({ onCode }: { onCode: (code: string) => void }) {
+function DevLogin({ onCode, t }: { onCode: (code: string) => void; t: ReturnType<typeof useLang>['t']['login'] }) {
   const [tg, setTg] = useState('1001')
   const [name, setName] = useState('Axror')
   const [phone, setPhone] = useState('998901112233')
   const [err, setErr] = useState('')
   return (
     <div className="mt-4 rounded-2xl border border-dashed border-amber-500/40 bg-amber-500/5 p-5">
-      <div className="text-xs font-bold tracking-wider text-amber-300 uppercase">Dev login (bot’siz sinov)</div>
+      <div className="text-xs font-bold tracking-wider text-amber-300 uppercase">{t.devTitle}</div>
       <div className="mt-3 grid gap-3 sm:grid-cols-3">
-        <Field label="Telegram ID">
+        <Field label={t.devTelegramId}>
           <Input value={tg} onChange={(e) => setTg(e.target.value)} />
         </Field>
-        <Field label="Ism">
+        <Field label={t.devName}>
           <Input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label="Telefon">
+        <Field label={t.devPhone}>
           <Input value={phone} onChange={(e) => setPhone(e.target.value)} />
         </Field>
       </div>
@@ -201,7 +215,7 @@ function DevLogin({ onCode }: { onCode: (code: string) => void }) {
           }
         }}
       >
-        Kod olish va kirish
+        {t.devSubmit}
       </Button>
     </div>
   )

@@ -1,5 +1,6 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom'
 import { AuthProvider, RequireAuth } from './lib/auth'
+import { LangProvider } from './lib/i18n'
 import { ToastProvider } from './components/ui'
 import PanelLayout from './components/PanelLayout'
 import { BookIcon, BuildingIcon, ChartIcon, ClipboardIcon, HomeIcon, ListIcon, SendIcon, UsersIcon } from './components/Icons'
@@ -57,6 +58,7 @@ const adminNav = [
 export default function App() {
   return (
     <BrowserRouter>
+      <LangProvider>
       <ToastProvider>
         <AuthProvider>
           <Routes>
@@ -99,6 +101,7 @@ export default function App() {
           </Routes>
         </AuthProvider>
       </ToastProvider>
+      </LangProvider>
     </BrowserRouter>
   )
 }

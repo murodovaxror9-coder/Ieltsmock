@@ -2,8 +2,9 @@ import { useState, type ComponentType, type SVGProps } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { ROLE_LABEL, useAuth } from '../lib/auth'
 import { fullName } from '../lib/format'
+import { useLang } from '../lib/i18n'
 import { Logo } from './Header'
-import { LogoutIcon, MenuIcon, XIcon } from './Icons'
+import { GlobeIcon, LogoutIcon, MenuIcon, XIcon } from './Icons'
 
 export interface NavItem {
   to: string
@@ -14,6 +15,7 @@ export interface NavItem {
 
 export default function PanelLayout({ nav, title }: { nav: NavItem[]; title: string }) {
   const { user, logout } = useAuth()
+  const { lang, toggle: toggleLang, t } = useLang()
   const navigate = useNavigate()
   const loc = useLocation()
   const [open, setOpen] = useState(false)
@@ -25,18 +27,29 @@ export default function PanelLayout({ nav, title }: { nav: NavItem[]; title: str
 
   // Bir nechta panelga kira oladigan foydalanuvchilar uchun o'tish havolalari
   const switches = [
-    { to: '/app', label: 'Talaba paneli', show: true },
-    { to: '/center', label: 'Markaz paneli', show: user?.role === 'CENTER_ADMIN' || user?.role === 'TEACHER' },
-    { to: '/admin', label: 'Admin panel', show: user?.role === 'ADMIN' },
+    { to: '/app', label: t.panel.switchStudent, show: true },
+    { to: '/center', label: t.panel.switchCenter, show: user?.role === 'CENTER_ADMIN' || user?.role === 'TEACHER' },
+    { to: '/admin', label: t.panel.switchAdmin, show: user?.role === 'ADMIN' },
   ].filter((s) => s.show && !loc.pathname.startsWith(s.to))
 
   const sidebar = (
     <div className="flex h-full flex-col">
       <div className="flex h-16 items-center justify-between px-5">
         <Logo to="/" />
-        <button onClick={() => setOpen(false)} className="rounded-lg p-1 text-slate-400 lg:hidden">
-          <XIcon />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={toggleLang}
+            aria-label="Language"
+            title={lang === 'uz' ? 'English' : 'O‘zbekcha'}
+            className="flex h-8 items-center gap-1 rounded-lg border border-ink-700 px-2 text-[11px] font-bold text-slate-400 transition hover:bg-ink-800 hover:text-white"
+          >
+            <GlobeIcon width={13} height={13} /> {lang.toUpperCase()}
+          </button>
+          <button onClick={() => setOpen(false)} className="rounded-lg p-1 text-slate-400 lg:hidden">
+            <XIcon />
+          </button>
+        </div>
       </div>
       <div className="px-5 pb-3 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">{title}</div>
       <nav className="flex-1 space-y-1 px-3">
@@ -75,7 +88,7 @@ export default function PanelLayout({ nav, title }: { nav: NavItem[]; title: str
             <div className="truncate text-xs text-slate-500">{user.center ? user.center.name : ROLE_LABEL[user.role]}</div>
           </div>
           <button
-            title="Chiqish"
+            title={t.panel.logout}
             onClick={() => {
               logout()
               navigate('/')
