@@ -35,6 +35,7 @@ cp server/.env.example server/.env
 | `BOT_USERNAME` | botingiz username'i (`@` siz) |
 | `ADMIN_PHONES` | sizning raqamingiz, masalan `998901234567` — botda shu raqam bilan ro'yxatdan o'tsangiz **ADMIN** bo'lasiz |
 | `JWT_SECRET` | uzun tasodifiy satr |
+| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | [turso.tech](https://turso.tech) → Create Database (bepul) → Overview'dagi URL va "Create Token" |
 | `DEV_LOGIN` | `true` — bot'siz sinash uchun login sahifasida "Dev login" chiqadi |
 
 ```bash
@@ -44,7 +45,7 @@ npm run dev
 - Web: http://localhost:5173
 - API: http://localhost:4000/api
 
-Birinchi ishga tushishda baza (`server/data/mockread.db`) va 2 ta namunaviy test avtomatik yaratiladi.
+Birinchi ishga tushishda Turso bazasida jadvallar va 61 ta namunaviy test avtomatik yaratiladi.
 
 ## 2. Login qanday ishlaydi
 
@@ -97,7 +98,8 @@ npm start                     # API + bot + web — bitta port (4000)
 ```
 
 Nginx'da domenni `localhost:4000` ga proxy qiling, `pm2 start "npm start" --name mockread` bilan doimiy ishlating.
-Bazani zaxiralash: `server/data/mockread.db` faylini nusxalash kifoya.
+Baza Turso'da (bulutda) saqlanadi — server qayta ishga tushsa ham ma'lumotlar yo'qolmaydi. Zaxira nusxa kerak bo'lsa,
+Turso dashboard'idagi "Download SQLite File" orqali yoki `turso db shell <db-nomi> .dump` bilan olinadi.
 
 Web'ni alohida (Vercel) joylashtirmoqchi bo'lsangiz: `web/` ni deploy qiling, `VITE_API_URL=https://api.domen.uz` bering, serverdagi `WEB_URL` ni Vercel manziliga qo'ying.
 
