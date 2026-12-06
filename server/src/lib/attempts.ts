@@ -1,7 +1,9 @@
 import crypto from 'node:crypto'
 import { db, fullName, getTestRow, getUserById, iso, now, parseTest, type TestRow } from '../db.ts'
 import { reviewAnswers, scoreTest } from '../../../shared/scoring.ts'
-import type { Answers, AttemptResult, AttemptSummary } from '../../../shared/types.ts'
+import type { Answers, AttemptResult, AttemptSummary, QuestionExplanation } from '../../../shared/types.ts'
+import { buildAttemptTypeBreakdown } from './analytics.ts'
+import { onAttemptFinished } from './gamification.ts'
 import { escapeHtml, notify } from './notify.ts'
 
 export interface AttemptRow {
@@ -50,6 +52,7 @@ export const finalizeAttempt = async (a: AttemptRow, answers: Answers, finishedA
      WHERE id = ? AND finished_at IS NULL`,
     )
     .run(end, JSON.stringify(answers), r.correct, r.total, r.grade, r.scaled ?? null, Math.round((end - a.started_at) / 1000), a.id)
+  void onAttemptFinished(a.user_id, a.test_id, r.correct, r.total)
   return (await getAttempt(a.id))!
 }
 
@@ -98,11 +101,30 @@ export const buildResult = async (a: AttemptRow): Promise<AttemptResult> => {
   const answers = JSON.parse(a.answers) as Answers
   const score = scoreTest(test, answers)
   const u = (await getUserById(a.user_id))!
+  const explRows = (await db.prepare('SELECT * FROM question_explanations WHERE test_id = ?').all(a.test_id)) as {
+    n: number
+    explanation: string | null
+    evidence: string | null
+    difficulty: string | null
+    tags: string
+  }[]
+  const explanations: Record<number, QuestionExplanation> = {}
+  for (const e of explRows) {
+    explanations[e.n] = {
+      n: e.n,
+      explanation: e.explanation,
+      evidence: e.evidence,
+      difficulty: e.difficulty as QuestionExplanation['difficulty'],
+      tags: JSON.parse(e.tags || '[]'),
+    }
+  }
   return {
     ...toSummary({ ...a, test_title: row.title, exam: row.exam }),
     user: { id: u.id, firstName: u.first_name, lastName: u.last_name },
     byPart: score.byPart,
     review: reviewAnswers(test, answers),
+    byType: buildAttemptTypeBreakdown(test, answers),
+    explanations,
   }
 }
 

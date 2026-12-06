@@ -32,4 +32,7 @@ export const env = {
     .filter(Boolean),
   devLogin: !isProd && process.env.DEV_LOGIN === 'true',
   webDist: path.resolve(root, '../web/dist'),
+  /** Admin panelidagi fikr-mulohazalarni AI bilan tahlil qilish uchun (ixtiyoriy) */
+  geminiApiKey: process.env.GEMINI_API_KEY ?? '',
+  geminiModel: process.env.GEMINI_MODEL || 'gemini-flash-latest',
 }

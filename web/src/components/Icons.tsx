@@ -191,3 +191,51 @@ export const ClipboardIcon = (p: P) => (
     <path d="m9 14 2 2 4-4" />
   </svg>
 )
+
+export const MessageIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+  </svg>
+)
+
+export const FireIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 2c1 3-2 4-2 7a4 4 0 0 0 8 0c1.5 1.5 2 3.5 2 5a8 8 0 0 1-16 0c0-4 3-5 3-9 1 1 2 1 2 0 0-1-1-2-1-3 1 0 3 0 4 0z" />
+  </svg>
+)
+
+export const TrophyIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M8 4h8v5a4 4 0 0 1-8 0z" />
+    <path d="M8 5H5a3 3 0 0 0 3 5M16 5h3a3 3 0 0 1-3 5" />
+    <path d="M12 13v3M9 20h6M9 20a3 3 0 0 1 0-4h6a3 3 0 0 1 0 4" />
+  </svg>
+)
+
+export const AwardIcon = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="8" r="5" />
+    <path d="M8.5 12.5 7 21l5-3 5 3-1.5-8.5" />
+  </svg>
+)
+
+export const CreditCardIcon = (p: P) => (
+  <svg {...base(p)}>
+    <rect x="2" y="5" width="20" height="14" rx="2" />
+    <path d="M2 10h20M6 15h4" />
+  </svg>
+)
+
+export const UserIcon = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="8" r="4" />
+    <path d="M4 21a8 8 0 0 1 16 0" />
+  </svg>
+)
+
+export const SparkleIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8" />
+    <circle cx="12" cy="12" r="2.5" />
+  </svg>
+)

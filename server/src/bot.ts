@@ -4,6 +4,7 @@ import { db, getUserByTelegram, type UserRow } from './db.ts'
 import { env } from './env.ts'
 import { joinGroupByCode } from './lib/groups.ts'
 import { escapeHtml, setSender } from './lib/notify.ts'
+import { recordReferral } from './lib/referrals.ts'
 import { upsertTelegramUser } from './lib/users.ts'
 
 const BTN = {
@@ -39,6 +40,8 @@ export const createBot = (token: string, botInfo?: BotConfig<Context>['botInfo']
 
   /** Ro'yxatdan o'tgandan keyin bajariladigan guruhga qo'shilish so'rovlari */
   const pendingJoin = new Map<string, string>()
+  /** Ro'yxatdan o'tgandan keyin qayd etiladigan referral kodi (kim taklif qilgani) */
+  const pendingRef = new Map<string, string>()
   /** "Guruh kodini yuboring" holatidagi foydalanuvchilar */
   const awaitingJoin = new Set<string>()
 
@@ -81,9 +84,11 @@ export const createBot = (token: string, botInfo?: BotConfig<Context>['botInfo']
   pm.command('start', async (ctx) => {
     const payload = ctx.match?.trim() ?? ''
     const joinCode = payload.startsWith('join_') ? payload.slice(5) : ''
+    const refCode = payload.startsWith('ref_') ? payload.slice(4) : ''
     const user = await registered(ctx)
     if (!user) {
       if (joinCode) pendingJoin.set(String(ctx.from.id), joinCode)
+      if (refCode) pendingRef.set(String(ctx.from.id), refCode)
       return askContact(ctx)
     }
     if (joinCode) return doJoin(ctx, user, joinCode)
@@ -115,6 +120,11 @@ export const createBot = (token: string, botInfo?: BotConfig<Context>['botInfo']
     if (pending) {
       pendingJoin.delete(String(ctx.from.id))
       await doJoin(ctx, user, pending)
+    }
+    const ref = pendingRef.get(String(ctx.from.id))
+    if (ref) {
+      pendingRef.delete(String(ctx.from.id))
+      void recordReferral(ref, user.id)
     }
     await sendCode(ctx)
   })
@@ -203,9 +213,14 @@ export const startBot = () => {
     ])
     .catch(() => {})
 
-  void bot.start({
-    drop_pending_updates: true,
-    onStart: (me) => console.log(`🤖 Bot ishga tushdi: @${me.username}`),
-  })
+  // Diqqat: `bot.start()` qaytargan promise polling tsikli davomida (masalan boshqa joyda bot
+  // ishga tushgan bo'lsa, Telegram 409 "Conflict" xatosi bilan) rad etilishi mumkin. `.catch` bo'lmasa
+  // bu "unhandled rejection" sifatida butun Node jarayonini o'chirib qo'yardi — shu sababli ushlab olinadi.
+  void bot
+    .start({
+      drop_pending_updates: true,
+      onStart: (me) => console.log(`🤖 Bot ishga tushdi: @${me.username}`),
+    })
+    .catch((err) => console.error('[bot] polling xatosi (server ishlashda davom etadi):', err instanceof Error ? err.message : err))
   return bot
 }

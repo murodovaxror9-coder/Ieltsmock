@@ -216,13 +216,228 @@ CREATE TABLE IF NOT EXISTS notification_log (
   sent_at     INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_notification_log_status ON notification_log(status);
+
+CREATE TABLE IF NOT EXISTS feedback (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  type        TEXT NOT NULL,
+  message     TEXT NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at);
+
+/* ───────────── Savol izohlari (explanation/evidence/difficulty/tags) ─────────────
+   Testlar JSON blob (tests.data) ichida saqlanadi, shu sababli izohlar alohida
+   "yon jadval" sifatida qo'shiladi — 61 ta mavjud test faylini o'zgartirish shart emas. */
+CREATE TABLE IF NOT EXISTS question_explanations (
+  test_id      TEXT NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
+  n            INTEGER NOT NULL,
+  explanation  TEXT,
+  evidence     TEXT,
+  difficulty   TEXT,
+  tags         TEXT NOT NULL DEFAULT '[]',
+  updated_at   INTEGER NOT NULL,
+  PRIMARY KEY (test_id, n)
+);
+
+/* ───────────── Daily practice ───────────── */
+CREATE TABLE IF NOT EXISTS daily_practices (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  date          TEXT NOT NULL,
+  items         TEXT NOT NULL,
+  created_at    INTEGER NOT NULL,
+  UNIQUE (user_id, date)
+);
+
+CREATE TABLE IF NOT EXISTS practice_attempts (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  daily_practice_id  INTEGER NOT NULL REFERENCES daily_practices(id) ON DELETE CASCADE,
+  user_id            INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  answers            TEXT NOT NULL DEFAULT '{}',
+  correct            INTEGER,
+  total              INTEGER,
+  xp_earned          INTEGER NOT NULL DEFAULT 0,
+  finished_at        INTEGER,
+  created_at         INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_practice_attempts_user ON practice_attempts(user_id, created_at);
+
+/* ───────────── Gamifikatsiya ───────────── */
+CREATE TABLE IF NOT EXISTS achievements (
+  id           TEXT PRIMARY KEY,
+  title        TEXT NOT NULL,
+  description  TEXT NOT NULL,
+  icon         TEXT NOT NULL DEFAULT '🏆'
+);
+
+CREATE TABLE IF NOT EXISTS user_achievements (
+  user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  achievement_id  TEXT NOT NULL REFERENCES achievements(id) ON DELETE CASCADE,
+  earned_at       INTEGER NOT NULL,
+  PRIMARY KEY (user_id, achievement_id)
+);
+
+/* ───────────── Lug'at daftari ───────────── */
+CREATE TABLE IF NOT EXISTS vocabulary_words (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  word             TEXT NOT NULL,
+  translation      TEXT,
+  definition       TEXT,
+  example_sentence TEXT,
+  source_test_id   TEXT REFERENCES tests(id) ON DELETE SET NULL,
+  note             TEXT,
+  difficulty       TEXT,
+  learned          INTEGER NOT NULL DEFAULT 0,
+  created_at       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vocabulary_words_user ON vocabulary_words(user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS vocabulary_reviews (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  word_id      INTEGER NOT NULL REFERENCES vocabulary_words(id) ON DELETE CASCADE,
+  user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  result       TEXT NOT NULL,
+  reviewed_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vocabulary_reviews_word ON vocabulary_reviews(word_id);
+
+/* ───────────── Reyting (leaderboard) ───────────── */
+CREATE TABLE IF NOT EXISTS leaderboard_settings (
+  id               INTEGER PRIMARY KEY CHECK (id = 1),
+  enabled          INTEGER NOT NULL DEFAULT 1,
+  default_visible  INTEGER NOT NULL DEFAULT 1,
+  updated_at       INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_privacy_settings (
+  user_id                   INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  show_on_leaderboard       INTEGER NOT NULL DEFAULT 1,
+  daily_practice_reminders  INTEGER NOT NULL DEFAULT 1
+);
+
+/* ───────────── Referral ───────────── */
+CREATE TABLE IF NOT EXISTS referrals (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  referrer_user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  referred_user_id    INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+  status              TEXT NOT NULL DEFAULT 'pending',
+  created_at          INTEGER NOT NULL,
+  rewarded_at         INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_user_id);
+
+CREATE TABLE IF NOT EXISTS referral_rewards (
+  id                     INTEGER PRIMARY KEY CHECK (id = 1),
+  bonus_xp               INTEGER NOT NULL DEFAULT 200,
+  bonus_premium_days     INTEGER NOT NULL DEFAULT 7,
+  promo_discount_percent INTEGER NOT NULL DEFAULT 0,
+  updated_at             INTEGER NOT NULL
+);
+
+/* ───────────── Promo kodlar va obuna ───────────── */
+CREATE TABLE IF NOT EXISTS promo_codes (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  code            TEXT NOT NULL UNIQUE,
+  discount_type   TEXT NOT NULL,
+  discount_value  INTEGER NOT NULL,
+  max_uses        INTEGER,
+  used_count      INTEGER NOT NULL DEFAULT 0,
+  expires_at      INTEGER,
+  active          INTEGER NOT NULL DEFAULT 1,
+  created_at      INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS promo_code_usages (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  promo_code_id  INTEGER NOT NULL REFERENCES promo_codes(id) ON DELETE CASCADE,
+  user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  used_at        INTEGER NOT NULL,
+  UNIQUE (promo_code_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id             INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  plan                TEXT NOT NULL,
+  status              TEXT NOT NULL DEFAULT 'active',
+  started_at          INTEGER NOT NULL,
+  current_period_end  INTEGER,
+  created_at          INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_user ON subscriptions(user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS payment_transactions (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  subscription_id  INTEGER REFERENCES subscriptions(id) ON DELETE SET NULL,
+  provider         TEXT NOT NULL,
+  amount           INTEGER NOT NULL DEFAULT 0,
+  currency         TEXT NOT NULL DEFAULT 'UZS',
+  status           TEXT NOT NULL DEFAULT 'pending',
+  external_ref     TEXT,
+  created_at       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_user ON payment_transactions(user_id, created_at);
 `)
   // Eski (migratsiyadan oldingi) bazalarda yetishmayotgan ustunlarni qo'shish — idempotent, parallel
   await Promise.all([
     addColumnIfMissing('tests', 'archived INTEGER NOT NULL DEFAULT 0'),
     addColumnIfMissing('assignments', 'max_attempts INTEGER'),
     addColumnIfMissing('assignments', 'allow_late INTEGER NOT NULL DEFAULT 1'),
+    addColumnIfMissing('users', 'xp INTEGER NOT NULL DEFAULT 0'),
+    addColumnIfMissing('users', 'streak_current INTEGER NOT NULL DEFAULT 0'),
+    addColumnIfMissing('users', 'streak_longest INTEGER NOT NULL DEFAULT 0'),
+    addColumnIfMissing('users', 'last_practice_date TEXT'),
+    addColumnIfMissing('users', 'last_reminder_date TEXT'),
+    addColumnIfMissing('users', 'daily_goal INTEGER NOT NULL DEFAULT 5'),
+    addColumnIfMissing('users', 'referral_code TEXT'),
   ])
+  // referral_code ustuni ALTER orqali qo'shilgani uchun UNIQUE'ni alohida (qisman) indeks sifatida qo'yamiz
+  await client.execute(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code) WHERE referral_code IS NOT NULL`,
+  )
+
+  // Boshlang'ich konfiguratsiya qatorlari — idempotent (mavjud bo'lsa teginilmaydi)
+  await client.execute(
+    `INSERT INTO leaderboard_settings (id, enabled, default_visible, updated_at) VALUES (1, 1, 1, ${now()}) ON CONFLICT(id) DO NOTHING`,
+  )
+  await client.execute(
+    `INSERT INTO referral_rewards (id, bonus_xp, bonus_premium_days, promo_discount_percent, updated_at)
+     VALUES (1, 200, 7, 0, ${now()}) ON CONFLICT(id) DO NOTHING`,
+  )
+
+  await seedAchievements()
+}
+
+export interface AchievementDef {
+  id: string
+  title: string
+  description: string
+  icon: string
+}
+
+/** Tizimdagi barcha mumkin bo'lgan yutuqlar katalogi (kod ichida — bitta manba) */
+export const ACHIEVEMENTS: AchievementDef[] = [
+  { id: 'first_test', title: 'Birinchi qadam', description: 'Birinchi testingizni yakunladingiz', icon: '🎯' },
+  { id: 'streak_7', title: '7 kunlik seriya', description: '7 kun ketma-ket mashq qildingiz', icon: '🔥' },
+  { id: 'perfect_score', title: 'Mukammal natija', description: 'Testni 100% to‘g‘ri topshirdingiz', icon: '💯' },
+  { id: 'ten_tests', title: 'Barqaror talaba', description: '10 ta testni yakunladingiz', icon: '📚' },
+  { id: 'improvement', title: 'O‘sish', description: 'Oldingi natijangizdan yaxshiroq natija ko‘rsatdingiz', icon: '📈' },
+]
+
+const seedAchievements = async () => {
+  await Promise.all(
+    ACHIEVEMENTS.map((a) =>
+      db
+        .prepare(
+          `INSERT INTO achievements (id, title, description, icon) VALUES (?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET title = ?, description = ?, icon = ?`,
+        )
+        .run(a.id, a.title, a.description, a.icon, a.title, a.description, a.icon),
+    ),
+  )
 }
 
 /* ───────────── Yordamchi funksiyalar ───────────── */
@@ -243,6 +458,13 @@ export interface UserRow {
   blocked: number
   created_at: number
   last_login_at: number | null
+  xp: number
+  streak_current: number
+  streak_longest: number
+  last_practice_date: string | null
+  last_reminder_date: string | null
+  daily_goal: number
+  referral_code: string | null
 }
 
 export const toUser = (r: UserRow): User => ({
@@ -258,7 +480,27 @@ export const toUser = (r: UserRow): User => ({
   blocked: !!r.blocked,
   createdAt: iso(r.created_at)!,
   lastLoginAt: iso(r.last_login_at),
+  xp: r.xp,
+  streakCurrent: r.streak_current,
+  streakLongest: r.streak_longest,
+  dailyGoal: r.daily_goal,
 })
+
+/** Referral kodi hali yo'q bo'lsa, yaratib beradi (lazy — faqat birinchi so'ralganda) */
+export const ensureReferralCode = async (u: UserRow): Promise<string> => {
+  if (u.referral_code) return u.referral_code
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  for (;;) {
+    const code = Array.from({ length: 7 }, () => abc[Math.floor(Math.random() * abc.length)]).join('')
+    try {
+      await db.prepare('UPDATE users SET referral_code = ? WHERE id = ?').run(code, u.id)
+      return code
+    } catch (err) {
+      if (!(err instanceof Error) || !/UNIQUE/i.test(err.message)) throw err
+      // kod band ekan — qayta urinib ko'ramiz
+    }
+  }
+}
 
 export const getUserById = async (id: number) => (await db.prepare('SELECT * FROM users WHERE id = ?').get(id)) as UserRow | undefined
 export const getUserByTelegram = async (tgId: string) =>

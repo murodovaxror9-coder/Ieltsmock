@@ -7,10 +7,16 @@ import { HttpError } from './auth.ts'
 import { startBot } from './bot.ts'
 import { migrate, seedTests } from './db.ts'
 import { env } from './env.ts'
+import { startDailyReminders } from './lib/reminders.ts'
 import adminRoutes from './routes/admin.ts'
 import authRoutes from './routes/auth.ts'
 import centerRoutes from './routes/center.ts'
+import billingRoutes from './routes/billing.ts'
+import practiceRoutes from './routes/practice.ts'
+import progressRoutes from './routes/progress.ts'
+import referralRoutes from './routes/referral.ts'
 import studentRoutes from './routes/student.ts'
+import vocabularyRoutes from './routes/vocabulary.ts'
 
 await migrate()
 const seededCount = await seedTests()
@@ -28,6 +34,11 @@ app.use('/api', authRoutes)
 app.use('/api/admin', adminRoutes)
 app.use('/api/center', centerRoutes)
 app.use('/api', studentRoutes)
+app.use('/api', practiceRoutes)
+app.use('/api', vocabularyRoutes)
+app.use('/api', progressRoutes)
+app.use('/api', referralRoutes)
+app.use('/api', billingRoutes)
 
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Endpoint topilmadi')))
 
@@ -58,3 +69,6 @@ app.listen(env.port, () => {
 })
 
 startBot()
+startDailyReminders()
+
+

@@ -336,7 +336,7 @@ function ExamRunner({ test }: { test: MockTest }) {
           {test.parts.map((p, i) =>
             p.passage ? (
               <div key={p.id} className={`mx-auto max-w-3xl px-5 py-6 sm:px-8 ${i === part ? '' : 'hidden'}`}>
-                <PassageView passage={p.passage} />
+                <PassageView passage={p.passage} testId={test.id} />
               </div>
             ) : null,
           )}

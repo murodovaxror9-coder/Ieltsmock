@@ -1,10 +1,21 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import type { AttemptResult } from '@shared/types'
 import { ArrowLeft, CheckIcon, ClockIcon, XIcon } from '../components/Icons'
-import { ErrorBox, ExamBadge, FullSpinner, Table, Td, useApi } from '../components/ui'
+import { Badge, ErrorBox, ExamBadge, FullSpinner, Table, Td, useApi } from '../components/ui'
 import { useAuth } from '../lib/auth'
 import { fmtDateTime, formatTime, fullName, gradeTone } from '../lib/format'
+
+const TYPE_LABEL: Record<string, string> = {
+  tfng: 'True / False / Not Given',
+  ynng: 'Yes / No / Not Given',
+  mcq: "Ko'p tanlovli",
+  gap: "Bo'sh joy to'ldirish",
+  matching: 'Moslashtirish',
+  unknown: 'Boshqa',
+}
+
+const DIFF_TONE: Record<string, 'emerald' | 'amber' | 'rose'> = { easy: 'emerald', medium: 'amber', hard: 'rose' }
 
 export default function Result() {
   const { id = '' } = useParams()
@@ -12,6 +23,7 @@ export default function Result() {
   const { user } = useAuth()
   const { data: r, error, loading, reload } = useApi<AttemptResult>(`/attempts/${id}`)
   const [filter, setFilter] = useState<'all' | 'wrong'>('all')
+  const [expanded, setExpanded] = useState<number | null>(null)
 
   if (loading) return <FullSpinner />
   if (error || !r) return <ErrorBox error={error ?? { message: 'Natija topilmadi' }} onRetry={reload} />
@@ -83,6 +95,40 @@ export default function Result() {
         {r.exam === 'IELTS' ? 'IELTS Academic Reading band jadvali asosida.' : 'Javoblar 75 ballik shkalaga o‘tkazilgan: 38+ B1, 51+ B2, 65+ C1.'}
       </p>
 
+      {r.byType.length > 0 && (
+        <section className="mt-8">
+          <h2 className="mb-4 text-lg font-bold text-white">Savol turlari bo‘yicha natija</h2>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {[...r.byType]
+              .sort((a, b) => a.correct / a.total - b.correct / b.total)
+              .map((t, i, arr) => {
+                const pctT = Math.round((t.correct / t.total) * 100)
+                const tone = t.total < 2 ? 'slate' : i === 0 && pctT < 70 ? 'amber' : i === arr.length - 1 && pctT >= 70 ? 'emerald' : 'slate'
+                return (
+                  <div key={t.type} className="rounded-xl border border-ink-700 bg-ink-900 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-slate-300">{TYPE_LABEL[t.type] ?? t.type}</span>
+                      {tone === 'amber' && <Badge tone="amber">Zaif tomon</Badge>}
+                      {tone === 'emerald' && <Badge tone="emerald">Kuchli tomon</Badge>}
+                    </div>
+                    <div className="mt-2 flex items-center gap-3">
+                      <div className="h-2 flex-1 overflow-hidden rounded-full bg-ink-700">
+                        <div
+                          className={`h-full rounded-full ${pctT >= 70 ? 'bg-emerald-400' : pctT >= 40 ? 'bg-cyan-400' : 'bg-amber-400'}`}
+                          style={{ width: `${pctT}%` }}
+                        />
+                      </div>
+                      <span className="shrink-0 text-sm font-semibold text-slate-300 tabular-nums">
+                        {t.correct}/{t.total}
+                      </span>
+                    </div>
+                  </div>
+                )
+              })}
+          </div>
+        </section>
+      )}
+
       <section className="mt-10">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-bold text-white">Javoblar tahlili</h2>
@@ -95,16 +141,55 @@ export default function Result() {
           </div>
         </div>
         <Table head={['№', 'Javob', 'To‘g‘ri javob', '']} empty={rows.length === 0}>
-          {rows.map((x) => (
-            <tr key={x.n} className={x.ok ? '' : 'bg-rose-500/[0.04]'}>
-              <Td className="w-14 font-semibold text-slate-400">{x.n}</Td>
-              <Td className={`font-medium ${x.ok ? 'text-emerald-300' : x.value ? 'text-rose-300' : 'text-slate-600 italic'}`}>
-                {x.value || 'javob yo‘q'}
-              </Td>
-              <Td className="text-slate-200">{x.accepted.join(' / ')}</Td>
-              <Td className="w-12">{x.ok ? <CheckIcon className="text-emerald-400" /> : <XIcon className="text-rose-400" />}</Td>
-            </tr>
-          ))}
+          {rows.map((x) => {
+            const expl = r.explanations[x.n]
+            const hasExpl = expl && (expl.explanation || expl.evidence)
+            const isOpen = expanded === x.n
+            return (
+              <Fragment key={x.n}>
+                <tr
+                  className={`${x.ok ? '' : 'bg-rose-500/[0.04]'} ${hasExpl ? 'cursor-pointer' : ''}`}
+                  onClick={() => hasExpl && setExpanded(isOpen ? null : x.n)}
+                >
+                  <Td className="w-14 font-semibold text-slate-400">{x.n}</Td>
+                  <Td className={`font-medium ${x.ok ? 'text-emerald-300' : x.value ? 'text-rose-300' : 'text-slate-600 italic'}`}>
+                    {x.value || 'javob yo‘q'}
+                  </Td>
+                  <Td className="text-slate-200">{x.accepted.join(' / ')}</Td>
+                  <Td className="w-12">
+                    <div className="flex items-center gap-2">
+                      {x.ok ? <CheckIcon className="text-emerald-400" /> : <XIcon className="text-rose-400" />}
+                      {hasExpl && <span className="text-xs text-cyan-400 underline">{isOpen ? 'Yopish' : 'Izoh'}</span>}
+                    </div>
+                  </Td>
+                </tr>
+                {isOpen && hasExpl && (
+                  <tr className="bg-ink-850">
+                    <td colSpan={4} className="space-y-2 px-4 py-3 text-sm">
+                      {expl.difficulty && (
+                        <Badge tone={DIFF_TONE[expl.difficulty] ?? 'slate'}>
+                          {expl.difficulty === 'easy' ? 'Oson' : expl.difficulty === 'hard' ? 'Qiyin' : "O'rtacha"}
+                        </Badge>
+                      )}
+                      {expl.explanation && <p className="text-slate-300">{expl.explanation}</p>}
+                      {expl.evidence && (
+                        <p className="rounded-lg border border-ink-600 bg-ink-950 p-3 text-slate-400 italic">“{expl.evidence}”</p>
+                      )}
+                      {expl.tags.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {expl.tags.map((t) => (
+                            <Badge key={t} tone="indigo">
+                              {t}
+                            </Badge>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            )
+          })}
         </Table>
       </section>
     </div>

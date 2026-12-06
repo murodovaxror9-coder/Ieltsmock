@@ -1,6 +1,8 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import type { Passage } from '@shared/types'
-import { HighlightIcon } from './Icons'
+import { HighlightIcon, SaveIcon } from './Icons'
+import { errText, useToast } from './ui'
+import { api } from '../lib/api'
 
 /** Range ichidagi barcha matn bo'laklarini <mark> bilan o'raydi (paragraflar oralig'ida ham ishlaydi) */
 function highlightRange(range: Range, root: HTMLElement) {
@@ -65,10 +67,12 @@ interface Pop {
   y: number
 }
 
-export default function PassageView({ passage }: { passage: Passage }) {
+export default function PassageView({ passage, testId }: { passage: Passage; testId?: string }) {
   const ref = useRef<HTMLDivElement>(null)
   const rangeRef = useRef<Range | null>(null)
   const [pop, setPop] = useState<Pop | null>(null)
+  const [saving, setSaving] = useState(false)
+  const toast = useToast()
 
   useEffect(() => {
     const hide = () => setPop(null)
@@ -105,6 +109,23 @@ export default function PassageView({ passage }: { passage: Passage }) {
 
   const clearAll = () => ref.current?.querySelectorAll<HTMLElement>('mark.hl').forEach(unwrap)
 
+  const saveWord = async () => {
+    const word = rangeRef.current?.toString().trim().replace(/\s+/g, ' ').slice(0, 100)
+    if (!word) return
+    setSaving(true)
+    try {
+      await api('/me/vocabulary', 'POST', { word, sourceTestId: testId })
+      toast(`«${word}» lug'atga saqlandi`)
+    } catch (e) {
+      toast(errText(e), 'err')
+    } finally {
+      setSaving(false)
+      window.getSelection()?.removeAllRanges()
+      rangeRef.current = null
+      setPop(null)
+    }
+  }
+
   return (
     <div className="relative">
       <div className="mb-4 flex items-center justify-between gap-2 text-xs text-slate-500">
@@ -119,14 +140,26 @@ export default function PassageView({ passage }: { passage: Passage }) {
         <PassageBody passage={passage} />
       </div>
       {pop && (
-        <button
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={apply}
-          className="fixed z-50 flex -translate-x-1/2 -translate-y-[calc(100%+8px)] items-center gap-1.5 rounded-lg bg-yellow-400 px-3 py-1.5 text-xs font-semibold text-ink-950 shadow-lg shadow-black/40"
+        <div
+          className="fixed z-50 flex -translate-x-1/2 -translate-y-[calc(100%+8px)] gap-1 rounded-lg bg-ink-900 p-1 shadow-lg shadow-black/40 ring-1 ring-ink-600"
           style={{ left: pop.x, top: pop.y }}
         >
-          <HighlightIcon width={14} height={14} /> Belgilash
-        </button>
+          <button
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={apply}
+            className="flex items-center gap-1.5 rounded-md bg-yellow-400 px-3 py-1.5 text-xs font-semibold text-ink-950 hover:bg-yellow-300"
+          >
+            <HighlightIcon width={14} height={14} /> Belgilash
+          </button>
+          <button
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => void saveWord()}
+            disabled={saving}
+            className="flex items-center gap-1.5 rounded-md bg-cyan-400 px-3 py-1.5 text-xs font-semibold text-ink-950 hover:bg-cyan-300 disabled:opacity-50"
+          >
+            <SaveIcon width={14} height={14} /> So'z saqlash
+          </button>
+        </div>
       )}
     </div>
   )

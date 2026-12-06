@@ -21,6 +21,7 @@ import {
   type UserRow,
 } from '../db.ts'
 import { toSummary, type AttemptRow } from '../lib/attempts.ts'
+import { analyzeFeedback } from '../lib/gemini.ts'
 import { centerStudentCount } from '../lib/groups.ts'
 import { escapeHtml, notifyMany } from '../lib/notify.ts'
 import { validateTest } from '../../../shared/scoring.ts'
@@ -331,6 +332,185 @@ r.post('/broadcast', async (req, res) => {
   // Fon rejimida yuboriladi — javobni kutib o'tirmaymiz
   void notifyMany(chats, escapeHtml(b.text))
   res.json({ queued: chats.length })
+})
+
+/* ───────────── Fikr-mulohaza ───────────── */
+
+r.get('/feedback', async (_req, res) => {
+  const rows = (await db
+    .prepare(
+      `SELECT f.id, f.type, f.message, f.created_at, u.first_name, u.last_name FROM feedback f
+       JOIN users u ON u.id = f.user_id ORDER BY f.created_at DESC LIMIT 300`,
+    )
+    .all()) as { id: number; type: string; message: string; created_at: number; first_name: string; last_name: string | null }[]
+  res.json(
+    rows.map((row) => ({
+      id: row.id,
+      type: row.type,
+      message: row.message,
+      userName: fullName(row),
+      createdAt: iso(row.created_at),
+    })),
+  )
+})
+
+r.post('/feedback/analyze', async (_req, res) => {
+  const rows = (await db.prepare('SELECT type, message FROM feedback ORDER BY created_at DESC LIMIT 200').all()) as {
+    type: string
+    message: string
+  }[]
+  if (!rows.length) throw new HttpError(400, 'Hali fikr-mulohaza yo‘q')
+  res.json(await analyzeFeedback(rows))
+})
+
+/* ───────────── Savol izohlari ───────────── */
+
+r.get('/tests/:id/explanations', async (req, res) => {
+  const t = await getTestRow(req.params.id)
+  if (!t) throw new HttpError(404, 'Test topilmadi')
+  const rows = (await db.prepare('SELECT * FROM question_explanations WHERE test_id = ?').all(t.id)) as {
+    n: number
+    explanation: string | null
+    evidence: string | null
+    difficulty: string | null
+    tags: string
+  }[]
+  res.json(rows.map((r) => ({ n: r.n, explanation: r.explanation, evidence: r.evidence, difficulty: r.difficulty, tags: JSON.parse(r.tags || '[]') })))
+})
+
+r.put('/tests/:id/explanations', async (req, res) => {
+  const t = await getTestRow(req.params.id)
+  if (!t) throw new HttpError(404, 'Test topilmadi')
+  const body = z
+    .object({
+      items: z.array(
+        z.object({
+          n: z.number().int().positive(),
+          explanation: z.string().trim().max(2000).nullable().optional(),
+          evidence: z.string().trim().max(1000).nullable().optional(),
+          difficulty: z.enum(['easy', 'medium', 'hard']).nullable().optional(),
+          tags: z.array(z.string().trim().max(30)).max(10).optional(),
+        }),
+      ),
+    })
+    .parse(req.body)
+  for (const it of body.items) {
+    await db
+      .prepare(
+        `INSERT INTO question_explanations (test_id, n, explanation, evidence, difficulty, tags, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(test_id, n) DO UPDATE SET explanation = ?, evidence = ?, difficulty = ?, tags = ?, updated_at = ?`,
+      )
+      .run(
+        t.id,
+        it.n,
+        it.explanation ?? null,
+        it.evidence ?? null,
+        it.difficulty ?? null,
+        JSON.stringify(it.tags ?? []),
+        now(),
+        it.explanation ?? null,
+        it.evidence ?? null,
+        it.difficulty ?? null,
+        JSON.stringify(it.tags ?? []),
+        now(),
+      )
+  }
+  res.json({ ok: true })
+})
+
+/* ───────────── Promo kodlar ───────────── */
+
+r.get('/promo-codes', async (_req, res) => {
+  const rows = (await db.prepare('SELECT * FROM promo_codes ORDER BY created_at DESC').all()) as {
+    id: number
+    code: string
+    discount_type: string
+    discount_value: number
+    max_uses: number | null
+    used_count: number
+    expires_at: number | null
+    active: number
+    created_at: number
+  }[]
+  res.json(
+    rows.map((r) => ({
+      id: r.id,
+      code: r.code,
+      discountType: r.discount_type,
+      discountValue: r.discount_value,
+      maxUses: r.max_uses,
+      usedCount: r.used_count,
+      expiresAt: iso(r.expires_at),
+      active: !!r.active,
+      createdAt: iso(r.created_at),
+    })),
+  )
+})
+
+r.post('/promo-codes', async (req, res) => {
+  const body = z
+    .object({
+      code: z
+        .string()
+        .trim()
+        .min(3)
+        .max(30)
+        .transform((s) => s.toUpperCase()),
+      discountType: z.enum(['percent', 'fixed']),
+      discountValue: z.number().int().positive(),
+      maxUses: z.number().int().positive().nullable().optional(),
+      expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
+    })
+    .parse(req.body)
+  const exists = await db.prepare('SELECT 1 FROM promo_codes WHERE code = ?').get(body.code)
+  if (exists) throw new HttpError(409, 'Bu kod allaqachon mavjud')
+  const info = await db
+    .prepare('INSERT INTO promo_codes (code, discount_type, discount_value, max_uses, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(body.code, body.discountType, body.discountValue, body.maxUses ?? null, body.expiresAt ? new Date(body.expiresAt).getTime() : null, now())
+  res.json({ id: info.lastInsertRowid })
+})
+
+r.patch('/promo-codes/:id', async (req, res) => {
+  const id = Number(req.params.id)
+  const body = z.object({ active: z.boolean() }).parse(req.body)
+  await db.prepare('UPDATE promo_codes SET active = ? WHERE id = ?').run(body.active ? 1 : 0, id)
+  res.json({ ok: true })
+})
+
+/* ───────────── Referral va leaderboard konfiguratsiyasi ───────────── */
+
+r.get('/referral-rewards', async (_req, res) => {
+  const cfg = (await db.prepare('SELECT * FROM referral_rewards WHERE id = 1').get()) as {
+    bonus_xp: number
+    bonus_premium_days: number
+    promo_discount_percent: number
+  }
+  res.json({ bonusXp: cfg.bonus_xp, bonusPremiumDays: cfg.bonus_premium_days, promoDiscountPercent: cfg.promo_discount_percent })
+})
+
+r.patch('/referral-rewards', async (req, res) => {
+  const body = z
+    .object({ bonusXp: z.number().int().min(0), bonusPremiumDays: z.number().int().min(0), promoDiscountPercent: z.number().int().min(0).max(100) })
+    .parse(req.body)
+  await db
+    .prepare('UPDATE referral_rewards SET bonus_xp = ?, bonus_premium_days = ?, promo_discount_percent = ?, updated_at = ? WHERE id = 1')
+    .run(body.bonusXp, body.bonusPremiumDays, body.promoDiscountPercent, now())
+  res.json({ ok: true })
+})
+
+r.get('/leaderboard-settings', async (_req, res) => {
+  const cur = (await db.prepare('SELECT * FROM leaderboard_settings WHERE id = 1').get()) as { enabled: number; default_visible: number }
+  res.json({ enabled: !!cur.enabled, defaultVisible: !!cur.default_visible })
+})
+
+r.patch('/leaderboard-settings', async (req, res) => {
+  const body = z.object({ enabled: z.boolean().optional(), defaultVisible: z.boolean().optional() }).parse(req.body)
+  const cur = (await db.prepare('SELECT * FROM leaderboard_settings WHERE id = 1').get()) as { enabled: number; default_visible: number }
+  await db
+    .prepare('UPDATE leaderboard_settings SET enabled = ?, default_visible = ?, updated_at = ? WHERE id = 1')
+    .run((body.enabled ?? !!cur.enabled) ? 1 : 0, (body.defaultVisible ?? !!cur.default_visible) ? 1 : 0, now())
+  res.json({ ok: true })
 })
 
 export default r

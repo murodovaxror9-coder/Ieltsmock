@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { ROLE_LABEL, useAuth } from '../lib/auth'
 import { fullName } from '../lib/format'
 import { useLang } from '../lib/i18n'
+import FeedbackWidget from './FeedbackWidget'
 import { Logo } from './Header'
 import { GlobeIcon, LogoutIcon, MenuIcon, XIcon } from './Icons'
 
@@ -120,6 +121,7 @@ export default function PanelLayout({ nav, title }: { nav: NavItem[]; title: str
       <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
         <Outlet />
       </main>
+      <FeedbackWidget />
     </div>
   )
 }

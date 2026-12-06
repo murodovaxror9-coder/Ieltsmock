@@ -1,10 +1,132 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { getKeys, validateTest } from '@shared/scoring'
-import type { MockTest, TestMeta } from '@shared/types'
+import type { MockTest, QuestionExplanation, TestMeta } from '@shared/types'
 import { ArrowLeft } from '../../components/Icons'
-import { Button, Card, ErrorBox, FullSpinner, Toggle, errText, useApi, useToast } from '../../components/ui'
+import { Button, Card, ErrorBox, FullSpinner, Input, Select, Toggle, errText, useApi, useToast } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
+
+interface ExplDraft {
+  explanation: string
+  evidence: string
+  difficulty: '' | 'easy' | 'medium' | 'hard'
+  tags: string
+}
+
+const emptyDraft = (): ExplDraft => ({ explanation: '', evidence: '', difficulty: '', tags: '' })
+
+function ExplanationsPanel({ testId, questionNs }: { testId: string; questionNs: number[] }) {
+  const { data, error, loading, reload } = useApi<QuestionExplanation[]>(`/admin/tests/${testId}/explanations`)
+  const toast = useToast()
+  const [drafts, setDrafts] = useState<Record<number, ExplDraft>>({})
+  const [open, setOpen] = useState<number | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!data) return
+    const byN = new Map(data.map((e) => [e.n, e]))
+    const next: Record<number, ExplDraft> = {}
+    for (const n of questionNs) {
+      const e = byN.get(n)
+      next[n] = e
+        ? { explanation: e.explanation ?? '', evidence: e.evidence ?? '', difficulty: (e.difficulty ?? '') as ExplDraft['difficulty'], tags: e.tags.join(', ') }
+        : emptyDraft()
+    }
+    setDrafts(next)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data])
+
+  const update = (n: number, patch: Partial<ExplDraft>) => setDrafts((d) => ({ ...d, [n]: { ...(d[n] ?? emptyDraft()), ...patch } }))
+
+  const saveAll = async () => {
+    setSaving(true)
+    try {
+      const items = questionNs.map((n) => {
+        const d = drafts[n] ?? emptyDraft()
+        return {
+          n,
+          explanation: d.explanation.trim() || null,
+          evidence: d.evidence.trim() || null,
+          difficulty: d.difficulty || null,
+          tags: d.tags
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean),
+        }
+      })
+      await api(`/admin/tests/${testId}/explanations`, 'PUT', { items })
+      toast('Izohlar saqlandi')
+      void reload()
+    } catch (e) {
+      toast(errText(e), 'err')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (loading) return <FullSpinner />
+  if (error) return <ErrorBox error={error} onRetry={reload} />
+
+  const filled = (n: number) => !!(drafts[n]?.explanation || drafts[n]?.evidence)
+
+  return (
+    <Card className="p-5">
+      <div className="mb-3 flex items-center justify-between">
+        <div className="text-sm font-semibold text-white">Savol izohlari ({questionNs.filter(filled).length}/{questionNs.length} to‘ldirilgan)</div>
+        <Button size="sm" onClick={() => void saveAll()} loading={saving}>
+          Izohlarni saqlash
+        </Button>
+      </div>
+      <div className="scroll-thin max-h-[32rem] space-y-2 overflow-y-auto">
+        {questionNs.map((n) => {
+          const d = drafts[n] ?? emptyDraft()
+          const isOpen = open === n
+          return (
+            <div key={n} className="rounded-xl border border-ink-700 bg-ink-850 p-3">
+              <button onClick={() => setOpen(isOpen ? null : n)} className="flex w-full items-center justify-between gap-2 text-left text-sm">
+                <span className="font-semibold text-white">
+                  #{n} {filled(n) && <span className="ml-1.5 text-xs font-normal text-emerald-400">✓ to‘ldirilgan</span>}
+                </span>
+                <span className="text-xs text-slate-500">{isOpen ? 'Yopish' : 'Tahrirlash'}</span>
+              </button>
+              {isOpen && (
+                <div className="mt-3 space-y-2.5">
+                  <textarea
+                    value={d.explanation}
+                    onChange={(e) => update(n, { explanation: e.target.value })}
+                    placeholder="Tushuntirish — nega javob shunday"
+                    rows={2}
+                    className="scroll-thin w-full resize-none rounded-lg border border-ink-600 bg-ink-950 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                  />
+                  <textarea
+                    value={d.evidence}
+                    onChange={(e) => update(n, { evidence: e.target.value })}
+                    placeholder="Evidence — passage ichidagi tegishli jumla"
+                    rows={2}
+                    className="scroll-thin w-full resize-none rounded-lg border border-ink-600 bg-ink-950 px-3 py-2 text-sm text-white outline-none focus:border-cyan-400"
+                  />
+                  <div className="flex gap-2">
+                    <Select value={d.difficulty} onChange={(e) => update(n, { difficulty: e.target.value as ExplDraft['difficulty'] })} className="max-w-[140px]">
+                      <option value="">Qiyinlik —</option>
+                      <option value="easy">Oson</option>
+                      <option value="medium">O'rtacha</option>
+                      <option value="hard">Qiyin</option>
+                    </Select>
+                    <Input
+                      value={d.tags}
+                      onChange={(e) => update(n, { tags: e.target.value })}
+                      placeholder="teglar (vergul bilan): detail, inference..."
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </Card>
+  )
+}
 
 const TEMPLATE: MockTest = {
   id: 'ielts-academic-2',
@@ -195,6 +317,12 @@ export default function TestEditor() {
           </Card>
         </div>
       </div>
+
+      {!isNew && id && parsed.obj && !parsed.errors.length && (
+        <div className="mt-6">
+          <ExplanationsPanel testId={id} questionNs={getKeys(parsed.obj).map((k) => k.n)} />
+        </div>
+      )}
     </div>
   )
 }

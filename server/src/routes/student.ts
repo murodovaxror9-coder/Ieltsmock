@@ -160,6 +160,16 @@ r.get('/me/attempts', async (req, res) => {
   res.json(rows.map(toSummary))
 })
 
+r.post('/me/feedback', async (req, res) => {
+  const body = z
+    .object({ type: z.enum(['boring', 'suggestion', 'bug']), message: z.string().trim().min(3).max(1000) })
+    .parse(req.body)
+  await db
+    .prepare('INSERT INTO feedback (user_id, type, message, created_at) VALUES (?, ?, ?, ?)')
+    .run(req.user!.id, body.type, body.message, now())
+  res.json({ ok: true })
+})
+
 /* ───────────── Guruhlar va topshiriqlar ───────────── */
 
 r.get('/me/groups', async (req, res) => {
