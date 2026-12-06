@@ -15,6 +15,10 @@ import { XIcon } from './Icons'
 
 /* ───────────── Ma'lumot yuklash hook'i ───────────── */
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** Vaqtinchalik tarmoq/server uzilishlarida foydalanuvchiga xato ko'rsatishdan oldin qayta urinadi */
+const RETRY_DELAYS_MS = [500, 1500]
+
 export function useApi<T>(path: string | null) {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
@@ -25,16 +29,28 @@ export function useApi<T>(path: string | null) {
     if (!path) return
     const id = ++seq.current
     setLoading(true)
-    try {
-      const d = await api<T>(path)
-      if (id === seq.current) {
-        setData(d)
-        setError(null)
+    let lastErr: unknown
+    for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+      if (attempt > 0) await sleep(RETRY_DELAYS_MS[attempt - 1])
+      if (id !== seq.current) return
+      try {
+        const d = await api<T>(path)
+        if (id === seq.current) {
+          setData(d)
+          setError(null)
+          setLoading(false)
+        }
+        return
+      } catch (e) {
+        lastErr = e
+        // 401/403 — hisob holatiga oid, qayta urinish bilan tuzatilmaydi; darhol xato ko'rsatiladi
+        const status = (e as ApiError).status
+        if (status === 401 || status === 403) break
       }
-    } catch (e) {
-      if (id === seq.current) setError(e as ApiError)
-    } finally {
-      if (id === seq.current) setLoading(false)
+    }
+    if (id === seq.current) {
+      setError(lastErr as ApiError)
+      setLoading(false)
     }
   }, [path])
 

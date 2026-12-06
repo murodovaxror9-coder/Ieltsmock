@@ -30,6 +30,15 @@ app.use(express.json({ limit: '2mb' }))
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true })
 })
+app.get('/api/version', (_req, res) => {
+  // Render har bir deployga avtomatik shu env'larni beradi — qaysi commit ishlab turganini
+  // tezda aniqlash uchun (masalan eski/yangi deploy farqini tekshirishda)
+  res.json({
+    commit: process.env.RENDER_GIT_COMMIT ?? null,
+    branch: process.env.RENDER_GIT_BRANCH ?? null,
+    bootedAt: new Date().toISOString(),
+  })
+})
 app.use('/api', authRoutes)
 app.use('/api/admin', adminRoutes)
 app.use('/api/center', centerRoutes)
