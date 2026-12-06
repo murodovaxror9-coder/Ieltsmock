@@ -125,6 +125,11 @@ export const reviewAnswers = (test: MockTest, answers: Answers) =>
     ok: isCorrect(k, answers[k.n]),
   }))
 
+/** MCQ javobi: options massividagi indeksga mos harf (frontend shu konventsiyada yuboradi) */
+const MCQ_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G']
+const TFNG_VALUES = ['TRUE', 'FALSE', 'NOT GIVEN']
+const YNNG_VALUES = ['YES', 'NO', 'NOT GIVEN']
+
 /** Test JSON tuzilmasini tekshirish (admin panel uchun). Xatolar ro'yxatini qaytaradi. */
 export const validateTest = (t: unknown): string[] => {
   const errs: string[] = []
@@ -133,6 +138,7 @@ export const validateTest = (t: unknown): string[] => {
   if (!test.id || !/^[a-z0-9-]+$/.test(test.id)) errs.push('id: faqat kichik harf, raqam va "-" (masalan ielts-academic-2)')
   if (test.exam !== 'IELTS' && test.exam !== 'CEFR') errs.push('exam: "IELTS" yoki "CEFR"')
   if (!test.title) errs.push('title kerak')
+  if (typeof test.description !== 'string') errs.push('description: matn bo\'lishi kerak')
   if (!Number.isFinite(test.durationMin) || test.durationMin < 1) errs.push('durationMin: musbat son')
   if (!Array.isArray(test.parts) || test.parts.length === 0) {
     errs.push('parts: kamida bitta qism kerak')
@@ -144,19 +150,62 @@ export const validateTest = (t: unknown): string[] => {
     if (!Array.isArray(p.groups) || !p.groups.length) errs.push(`parts[${pi}].groups bo'sh`)
     p.groups?.forEach((g, gi) => {
       const at = `parts[${pi}].groups[${gi}]`
-      if (!types.includes(g.type)) errs.push(`${at}.type noto'g'ri: ${String((g as { type: string }).type)}`)
+      if (!types.includes(g.type)) {
+        errs.push(`${at}.type noto'g'ri: ${String((g as { type: string }).type)}`)
+        return
+      }
       if (g.type === 'gap') {
-        const ph = [...g.content.matchAll(/\{\{(\d+)\}\}/g)].map((m) => m[1]).sort().join(',')
-        const an = Object.keys(g.answers ?? {}).sort().join(',')
-        if (ph !== an) errs.push(`${at}: {{n}} joylar (${ph}) va answers kalitlari (${an}) mos emas`)
-      } else if (Array.isArray((g as { questions?: unknown[] }).questions)) {
-        ;(g as { questions: { n: number; answer: string }[] }).questions.forEach((q) => {
-          if (!q.answer) errs.push(`${at}: ${q.n}-savolda answer yo'q`)
+        const ph = [...g.content.matchAll(/\{\{(\d+)\}\}/g)].map((m) => m[1]).sort((a, b) => Number(a) - Number(b))
+        const an = Object.keys(g.answers ?? {}).sort((a, b) => Number(a) - Number(b))
+        if (ph.join(',') !== an.join(',')) {
+          errs.push(`${at}: {{n}} joylar (${ph.join(',')}) va answers kalitlari (${an.join(',')}) mos emas`)
+        }
+        Object.entries(g.answers ?? {}).forEach(([n, acc]) => {
+          if (!Array.isArray(acc) || acc.length === 0 || !acc.every((a) => typeof a === 'string' && a.trim())) {
+            errs.push(`${at}: answers[${n}] — kamida bitta matnli javobdan iborat massiv bo'lishi kerak`)
+          }
+        })
+        return
+      }
+      if (!Array.isArray(g.questions) || !g.questions.length) {
+        errs.push(`${at}.questions: kamida bitta savol kerak`)
+        return
+      }
+      if (g.type === 'mcq') {
+        g.questions.forEach((q) => {
+          if (!Array.isArray(q.options) || q.options.length < 2) {
+            errs.push(`${at}: ${q.n}-savolda kamida 2 ta variant (options) kerak`)
+            return
+          }
+          const valid = MCQ_LETTERS.slice(0, q.options.length)
+          if (!valid.includes(q.answer)) {
+            errs.push(`${at}: ${q.n}-savol javobi (${q.answer}) variantlar orasida yo'q (${valid.join('/')})`)
+          }
+        })
+      } else if (g.type === 'tfng' || g.type === 'ynng') {
+        const allowed = g.type === 'tfng' ? TFNG_VALUES : YNNG_VALUES
+        g.questions.forEach((q) => {
+          if (!allowed.includes(q.answer)) errs.push(`${at}: ${q.n}-savol javobi (${q.answer}) ${allowed.join('/')} dan biri bo'lishi kerak`)
+        })
+      } else if (g.type === 'matching') {
+        const keys = (g.options ?? []).map((o) => o.key)
+        if (!g.options?.length) errs.push(`${at}.options bo'sh`)
+        g.questions.forEach((q) => {
+          if (!keys.includes(q.answer)) errs.push(`${at}: ${q.n}-savol javobi (${q.answer}) options kalitlari orasida yo'q (${keys.join('/')})`)
         })
       }
+      g.questions.forEach((q) => {
+        if (!q.answer) errs.push(`${at}: ${q.n}-savolda answer yo'q`)
+      })
     })
   })
   const ns = getKeys(test).map((k) => k.n)
+  if (ns.length === 0) errs.push('Testda kamida bitta savol bo\'lishi kerak')
+  const seen = new Set<number>()
+  ns.forEach((n) => {
+    if (seen.has(n)) errs.push(`Savol raqami takrorlangan: ${n}`)
+    seen.add(n)
+  })
   const bad = ns.findIndex((n, i) => n !== i + 1)
   if (bad !== -1) errs.push(`Savol raqamlari 1 dan ketma-ket bo'lishi kerak (muammo: ${ns[bad]})`)
   return errs

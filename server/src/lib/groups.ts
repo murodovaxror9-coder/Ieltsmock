@@ -31,20 +31,43 @@ export const joinGroupByCode = async (user: UserRow, rawCode: string): Promise<{
   const center = (await getCenter(group.center_id))!
   if (!centerIsActive(center)) throw new HttpError(402, 'Bu o‘quv markazining obunasi faol emas')
 
-  const already = await db.prepare('SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ?').get(group.id, user.id)
-  if (already) throw new HttpError(409, `Siz allaqachon «${group.name}» guruhidasiz`)
+  // O'rin tekshirish + a'zo qo'shish bitta atomik ("write") tranzaksiyada bajariladi — libSQL
+  // serverda bunday tranzaksiyalarni serializatsiya qiladi, shu bilan ikki talaba bir vaqtda
+  // qo'shilganda o'rin sonidan oshib ketish yoki bir talaba ikki marta qo'shilib ketishi oldini oladi.
+  await db.transaction(async (tx) => {
+    const already = await tx.prepare('SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ?').get(group.id, user.id)
+    if (already) throw new HttpError(409, `Siz allaqachon «${group.name}» guruhidasiz`)
 
-  const inCenter = await db
-    .prepare(
-      `SELECT 1 FROM group_members gm JOIN study_groups g ON g.id = gm.group_id
-       WHERE g.center_id = ? AND gm.user_id = ?`,
-    )
-    .get(center.id, user.id)
-  if (!inCenter && (await centerStudentCount(center.id)) >= center.seats) {
-    throw new HttpError(402, 'Markazda bo‘sh o‘rin qolmagan. Markaz administratoriga murojaat qiling.')
-  }
+    const inCenter = await tx
+      .prepare(
+        `SELECT 1 FROM group_members gm JOIN study_groups g ON g.id = gm.group_id
+         WHERE g.center_id = ? AND gm.user_id = ?`,
+      )
+      .get(center.id, user.id)
+    if (!inCenter) {
+      const used = (
+        (await tx
+          .prepare(
+            `SELECT COUNT(DISTINCT gm.user_id) c FROM group_members gm
+             JOIN study_groups g ON g.id = gm.group_id WHERE g.center_id = ?`,
+          )
+          .get(center.id)) as { c: number }
+      ).c
+      if (used >= center.seats) throw new HttpError(402, 'Markazda bo‘sh o‘rin qolmagan. Markaz administratoriga murojaat qiling.')
+    }
 
-  await db.prepare('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)').run(group.id, user.id, now())
+    try {
+      await tx.prepare('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?, ?, ?)').run(group.id, user.id, now())
+    } catch (err) {
+      // Himoya: parallel so'rov bir xil (group_id, user_id) juftligini oldin kiritgan bo'lsa,
+      // PRIMARY KEY buzilishi xom DB xatosi o'rniga tushunarli xabar bilan qaytariladi.
+      if (err instanceof Error && /UNIQUE|PRIMARY KEY|constraint/i.test(err.message)) {
+        throw new HttpError(409, `Siz allaqachon «${group.name}» guruhidasiz`)
+      }
+      throw err
+    }
+  })
+
   return { group, center }
 }
 

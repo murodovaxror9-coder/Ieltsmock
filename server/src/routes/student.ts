@@ -21,14 +21,14 @@ const r = Router()
 r.use(requireAuth)
 
 const canOpenTest = (t: TestRow | undefined, full: boolean, role: string): t is TestRow =>
-  !!t && (role === 'ADMIN' || (!!t.published && (!!t.is_free || full)))
+  !!t && (role === 'ADMIN' || (!t.archived && !!t.published && (!!t.is_free || full)))
 
 /* ───────────── Testlar ───────────── */
 
 r.get('/tests', async (req, res) => {
   const u = req.user!
   const full = await hasFullAccess(u)
-  const rows = (await db.prepare('SELECT * FROM tests WHERE published = 1 ORDER BY exam, created_at').all()) as TestRow[]
+  const rows = (await db.prepare('SELECT * FROM tests WHERE published = 1 AND archived = 0 ORDER BY exam, created_at').all()) as TestRow[]
   const stats = (await db
     .prepare(
       `SELECT test_id, COUNT(*) n,
@@ -59,7 +59,7 @@ r.get('/tests', async (req, res) => {
 r.get('/tests/:id', async (req, res) => {
   const u = req.user!
   const t = await getTestRow(req.params.id)
-  if (!t || (!t.published && u.role !== 'ADMIN')) throw new HttpError(404, 'Test topilmadi')
+  if (!t || ((!t.published || t.archived) && u.role !== 'ADMIN')) throw new HttpError(404, 'Test topilmadi')
   if (!canOpenTest(t, await hasFullAccess(u), u.role)) throw new HttpError(402, 'Bu test pullik. O‘quv markazingiz orqali yoki premium bilan oching.')
   res.json(stripAnswers(parseTest(t)))
 })
@@ -74,17 +74,31 @@ r.post('/attempts', async (req, res) => {
 
   let assignmentId: number | null = null
   if (body.assignmentId) {
-    const ok = await db
+    const asg = (await db
       .prepare(
-        `SELECT 1 FROM assignments a JOIN group_members gm ON gm.group_id = a.group_id
+        `SELECT a.* FROM assignments a JOIN group_members gm ON gm.group_id = a.group_id
          WHERE a.id = ? AND a.test_id = ? AND gm.user_id = ?`,
       )
-      .get(body.assignmentId, t.id, u.id)
-    if (ok) assignmentId = body.assignmentId
+      .get(body.assignmentId, t.id, u.id)) as
+      | { id: number; due_at: number | null; max_attempts: number | null; allow_late: number }
+      | undefined
+    if (asg) {
+      if (asg.due_at && asg.due_at < now() && !asg.allow_late) {
+        throw new HttpError(403, 'Topshiriqni bajarish muddati tugagan')
+      }
+      if (asg.max_attempts) {
+        const used = (
+          (await db
+            .prepare('SELECT COUNT(*) n FROM attempts WHERE assignment_id = ? AND user_id = ? AND finished_at IS NOT NULL')
+            .get(asg.id, u.id)) as { n: number }
+        ).n
+        if (used >= asg.max_attempts) throw new HttpError(403, `Bu topshiriq uchun urinishlar soni tugadi (${asg.max_attempts} ta)`)
+      }
+      assignmentId = asg.id
+    }
   }
 
   const a = await startAttempt(u.id, t, assignmentId)
-  if (assignmentId && !a.assignment_id) await db.prepare('UPDATE attempts SET assignment_id = ? WHERE id = ?').run(assignmentId, a.id)
   res.json({ attemptId: a.id, startedAt: iso(a.started_at), serverNow: iso(now()), answers: JSON.parse(a.answers) })
 })
 
@@ -100,7 +114,8 @@ r.put('/attempts/:id/progress', async (req, res) => {
   const t = (await getTestRow(a.test_id))!
   const answers = sanitizeAnswers(req.body?.answers)
   if (isLate(a, t)) {
-    await finalizeAttempt(a, answers, deadlineOf(a, t))
+    // Kechikkan so'rovdagi javoblar hisobga olinmaydi — faqat oldin serverga saqlangani
+    await finalizeAttempt(a, JSON.parse(a.answers), deadlineOf(a, t))
     throw new HttpError(409, 'Vaqt tugadi — test avtomatik topshirildi')
   }
   await db.prepare('UPDATE attempts SET answers = ? WHERE id = ?').run(JSON.stringify(answers), a.id)
@@ -123,13 +138,13 @@ r.get('/attempts/:id', async (req, res) => {
   const a = await getAttempt(req.params.id)
   if (!a || !a.finished_at) throw new HttpError(404, 'Natija topilmadi')
   let allowed = a.user_id === u.id || u.role === 'ADMIN'
-  if (!allowed && (u.role === 'CENTER_ADMIN' || u.role === 'TEACHER') && u.center_id) {
+  if (!allowed && a.assignment_id && (u.role === 'CENTER_ADMIN' || u.role === 'TEACHER') && u.center_id) {
     allowed = !!(await db
       .prepare(
-        `SELECT 1 FROM group_members gm JOIN study_groups g ON g.id = gm.group_id
-         WHERE gm.user_id = ? AND g.center_id = ? AND (? = 'CENTER_ADMIN' OR g.teacher_id = ?)`,
+        `SELECT 1 FROM assignments asg JOIN study_groups g ON g.id = asg.group_id
+         WHERE asg.id = ? AND g.center_id = ? AND (? = 'CENTER_ADMIN' OR g.teacher_id = ?)`,
       )
-      .get(a.user_id, u.center_id, u.role, u.id))
+      .get(a.assignment_id, u.center_id, u.role, u.id))
   }
   if (!allowed) throw new HttpError(403, 'Bu natijani ko‘rishga ruxsat yo‘q')
   res.json(await buildResult(a))
@@ -184,11 +199,12 @@ r.get('/me/assignments', async (req, res) => {
   const u = req.user!
   const rows = (await db
     .prepare(
-      `SELECT a.id, a.test_id, a.due_at, a.created_at, g.name group_name, t.title, t.exam, t.duration_min, t.question_count,
+      `SELECT a.id, a.test_id, a.due_at, a.max_attempts, a.allow_late, a.created_at, g.name group_name, t.title, t.exam, t.duration_min, t.question_count,
         (SELECT at.id FROM attempts at WHERE at.assignment_id = a.id AND at.user_id = @uid AND at.finished_at IS NOT NULL
          ORDER BY at.finished_at DESC LIMIT 1) done_attempt,
         (SELECT at.grade FROM attempts at WHERE at.assignment_id = a.id AND at.user_id = @uid AND at.finished_at IS NOT NULL
-         ORDER BY at.finished_at DESC LIMIT 1) done_grade
+         ORDER BY at.finished_at DESC LIMIT 1) done_grade,
+        (SELECT COUNT(*) FROM attempts at WHERE at.assignment_id = a.id AND at.user_id = @uid AND at.finished_at IS NOT NULL) attempts_used
        FROM assignments a
        JOIN group_members gm ON gm.group_id = a.group_id AND gm.user_id = @uid
        JOIN study_groups g ON g.id = a.group_id
@@ -200,6 +216,8 @@ r.get('/me/assignments', async (req, res) => {
     id: number
     test_id: string
     due_at: number | null
+    max_attempts: number | null
+    allow_late: number
     created_at: number
     group_name: string
     title: string
@@ -208,22 +226,37 @@ r.get('/me/assignments', async (req, res) => {
     question_count: number
     done_attempt: string | null
     done_grade: string | null
+    attempts_used: number
   }[]
   res.json(
-    rows.map((a) => ({
-      id: a.id,
-      testId: a.test_id,
-      testTitle: a.title,
-      exam: a.exam,
-      durationMin: a.duration_min,
-      questionCount: a.question_count,
-      groupName: a.group_name,
-      dueAt: iso(a.due_at),
-      overdue: !!a.due_at && a.due_at < now() && !a.done_attempt,
-      createdAt: iso(a.created_at),
-      doneAttemptId: a.done_attempt,
-      doneGrade: a.done_grade,
-    })),
+    rows.map((a) => {
+      const overdue = !!a.due_at && a.due_at < now()
+      const attemptsExhausted = !!a.max_attempts && a.attempts_used >= a.max_attempts
+      const status: 'completed' | 'overdue' | 'active' = a.done_attempt
+        ? 'completed'
+        : overdue && !a.allow_late
+          ? 'overdue'
+          : 'active'
+      return {
+        id: a.id,
+        testId: a.test_id,
+        testTitle: a.title,
+        exam: a.exam,
+        durationMin: a.duration_min,
+        questionCount: a.question_count,
+        groupName: a.group_name,
+        dueAt: iso(a.due_at),
+        overdue: overdue && !a.done_attempt,
+        allowLate: !!a.allow_late,
+        maxAttempts: a.max_attempts,
+        attemptsUsed: a.attempts_used,
+        attemptsExhausted,
+        status,
+        createdAt: iso(a.created_at),
+        doneAttemptId: a.done_attempt,
+        doneGrade: a.done_grade,
+      }
+    }),
   )
 })
 

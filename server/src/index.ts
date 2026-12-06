@@ -5,7 +5,7 @@ import path from 'node:path'
 import { ZodError } from 'zod'
 import { HttpError } from './auth.ts'
 import { startBot } from './bot.ts'
-import { migrate, seedIfEmpty } from './db.ts'
+import { migrate, seedTests } from './db.ts'
 import { env } from './env.ts'
 import adminRoutes from './routes/admin.ts'
 import authRoutes from './routes/auth.ts'
@@ -13,7 +13,8 @@ import centerRoutes from './routes/center.ts'
 import studentRoutes from './routes/student.ts'
 
 await migrate()
-if (await seedIfEmpty()) console.log('📚 Namunaviy testlar bazaga qo‘shildi')
+const seededCount = await seedTests()
+if (seededCount > 0) console.log(`📚 ${seededCount} ta yangi namunaviy test bazaga qo‘shildi`)
 
 const app = express()
 app.set('trust proxy', 1)

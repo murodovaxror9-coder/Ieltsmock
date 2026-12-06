@@ -118,6 +118,7 @@ export interface TestMeta {
   level: string | null
   isFree: boolean
   published: boolean
+  archived: boolean
   questionCount: number
   partCount: number
   locked?: boolean

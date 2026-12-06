@@ -59,8 +59,8 @@ export const finalizeAttempt = async (a: AttemptRow, answers: Answers, finishedA
  */
 export const startAttempt = async (userId: number, test: TestRow, assignmentId: number | null) => {
   const open = (await db
-    .prepare('SELECT * FROM attempts WHERE user_id = ? AND test_id = ? AND finished_at IS NULL ORDER BY started_at DESC')
-    .all(userId, test.id)) as AttemptRow[]
+    .prepare('SELECT * FROM attempts WHERE user_id = ? AND test_id = ? AND assignment_id IS ? AND finished_at IS NULL ORDER BY started_at DESC')
+    .all(userId, test.id, assignmentId)) as AttemptRow[]
   for (const a of open) {
     if (deadlineOf(a, test) + GRACE_MS > now()) return a
     await finalizeAttempt(a, JSON.parse(a.answers), deadlineOf(a, test))

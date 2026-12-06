@@ -35,34 +35,69 @@ function rowToObject(row: Row, columns: readonly string[]): Record<string, unkno
   return obj
 }
 
+interface Executor {
+  execute(stmt: { sql: string; args?: InArgs }): Promise<{ rows: Row[]; columns: readonly string[]; rowsAffected: number; lastInsertRowid?: bigint }>
+}
+
+/** `exec` ustida better-sqlite3 uslubidagi `db.prepare(sql).get/all/run(...)` moslashtiruvchisini quradi */
+function makeDb(exec: Executor) {
+  return {
+    prepare(sql: string) {
+      return {
+        // Natija turi chaqiruv joylarida `as Foo[]` bilan aniqlashtiriladi (better-sqlite3'dagidek)
+        async get(...params: unknown[]): Promise<any> {
+          const rs = await exec.execute({ sql, args: toArgs(params) })
+          return rs.rows[0] ? rowToObject(rs.rows[0], rs.columns) : undefined
+        },
+        async all(...params: unknown[]): Promise<any[]> {
+          const rs = await exec.execute({ sql, args: toArgs(params) })
+          return rs.rows.map((r) => rowToObject(r, rs.columns))
+        },
+        async run(...params: unknown[]) {
+          const rs = await exec.execute({ sql, args: toArgs(params) })
+          return { changes: rs.rowsAffected, lastInsertRowid: Number(rs.lastInsertRowid ?? 0) }
+        },
+      }
+    },
+  }
+}
+
 export const db = {
-  prepare(sql: string) {
-    return {
-      // Natija turi chaqiruv joylarida `as Foo[]` bilan aniqlashtiriladi (better-sqlite3'dagidek)
-      async get(...params: unknown[]): Promise<any> {
-        const rs = await client.execute({ sql, args: toArgs(params) })
-        return rs.rows[0] ? rowToObject(rs.rows[0], rs.columns) : undefined
-      },
-      async all(...params: unknown[]): Promise<any[]> {
-        const rs = await client.execute({ sql, args: toArgs(params) })
-        return rs.rows.map((r) => rowToObject(r, rs.columns))
-      },
-      async run(...params: unknown[]) {
-        const rs = await client.execute({ sql, args: toArgs(params) })
-        return { changes: rs.rowsAffected, lastInsertRowid: Number(rs.lastInsertRowid ?? 0) }
-      },
+  ...makeDb(client),
+  /**
+   * Haqiqiy atomik tranzaksiya: `client.transaction('write')` libSQL serverida
+   * serializatsiya qilinadi, shu bilan race-condition (masalan, guruhga qo'shilishda
+   * o'rin tekshirish + INSERT) oldini oladi. `fn` ichida shu tranzaksiyaga bog'langan
+   * `db`-shakldagi obyekt beriladi — chaqiruv joylari oddiy `db.prepare(...)` kabi ishlatadi.
+   */
+  async transaction<T>(fn: (tx: ReturnType<typeof makeDb>) => Promise<T>): Promise<T> {
+    const tx = await client.transaction('write')
+    try {
+      const result = await fn(makeDb(tx))
+      await tx.commit()
+      return result
+    } catch (err) {
+      await tx.rollback().catch(() => {})
+      throw err
+    } finally {
+      tx.close()
     }
-  },
-  /** Oddiy ketma-ket bajarish (haqiqiy interaktiv tranzaksiya emas — admin paneli uchun yetarli) */
-  async transaction<T>(fn: () => Promise<T>): Promise<T> {
-    return fn()
   },
 }
 
 /* ───────────── Sxema ───────────── */
 
-export const migrate = () =>
-  client.executeMultiple(`
+/** Eski bazalarda mavjud bo'lmagan ustunlarni qo'shadi (CREATE TABLE IF NOT EXISTS buni qilmaydi) */
+const addColumnIfMissing = async (table: string, columnDef: string) => {
+  try {
+    await client.execute(`ALTER TABLE ${table} ADD COLUMN ${columnDef}`)
+  } catch (err) {
+    if (!(err instanceof Error) || !/duplicate column/i.test(err.message)) throw err
+  }
+}
+
+export const migrate = async () => {
+  await client.executeMultiple(`
 CREATE TABLE IF NOT EXISTS centers (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   name        TEXT NOT NULL,
@@ -125,6 +160,7 @@ CREATE TABLE IF NOT EXISTS tests (
   level           TEXT,
   is_free         INTEGER NOT NULL DEFAULT 0,
   published       INTEGER NOT NULL DEFAULT 1,
+  archived        INTEGER NOT NULL DEFAULT 0,
   question_count  INTEGER NOT NULL,
   part_count      INTEGER NOT NULL,
   data            TEXT NOT NULL,
@@ -133,12 +169,14 @@ CREATE TABLE IF NOT EXISTS tests (
 );
 
 CREATE TABLE IF NOT EXISTS assignments (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  group_id    INTEGER NOT NULL REFERENCES study_groups(id) ON DELETE CASCADE,
-  test_id     TEXT NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
-  due_at      INTEGER,
-  created_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
-  created_at  INTEGER NOT NULL
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  group_id      INTEGER NOT NULL REFERENCES study_groups(id) ON DELETE CASCADE,
+  test_id       TEXT NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
+  due_at        INTEGER,
+  max_attempts  INTEGER,
+  allow_late    INTEGER NOT NULL DEFAULT 1,
+  created_by    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at    INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS attempts (
@@ -157,7 +195,35 @@ CREATE TABLE IF NOT EXISTS attempts (
 );
 CREATE INDEX IF NOT EXISTS idx_attempts_user ON attempts(user_id, finished_at);
 CREATE INDEX IF NOT EXISTS idx_attempts_assignment ON attempts(assignment_id);
+
+CREATE TABLE IF NOT EXISTS admin_logs (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  action      TEXT NOT NULL,
+  details     TEXT,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_logs_created ON admin_logs(created_at);
+
+CREATE TABLE IF NOT EXISTS notification_log (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_id     TEXT NOT NULL,
+  text        TEXT NOT NULL,
+  status      TEXT NOT NULL DEFAULT 'pending',
+  error       TEXT,
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  created_at  INTEGER NOT NULL,
+  sent_at     INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_notification_log_status ON notification_log(status);
 `)
+  // Eski (migratsiyadan oldingi) bazalarda yetishmayotgan ustunlarni qo'shish — idempotent, parallel
+  await Promise.all([
+    addColumnIfMissing('tests', 'archived INTEGER NOT NULL DEFAULT 0'),
+    addColumnIfMissing('assignments', 'max_attempts INTEGER'),
+    addColumnIfMissing('assignments', 'allow_late INTEGER NOT NULL DEFAULT 1'),
+  ])
+}
 
 /* ───────────── Yordamchi funksiyalar ───────────── */
 
@@ -247,6 +313,7 @@ export interface TestRow {
   level: string | null
   is_free: number
   published: number
+  archived: number
   question_count: number
   part_count: number
   data: string
@@ -263,6 +330,7 @@ export const toTestMeta = (r: TestRow): TestMeta => ({
   level: r.level,
   isFree: !!r.is_free,
   published: !!r.published,
+  archived: !!r.archived,
   questionCount: r.question_count,
   partCount: r.part_count,
 })
@@ -275,8 +343,8 @@ export const upsertTest = async (t: MockTest, opts: { isFree?: boolean; publishe
   const ts = now()
   await db
     .prepare(
-      `INSERT INTO tests (id, exam, title, description, duration_min, level, is_free, published, question_count, part_count, data, created_at, updated_at)
-     VALUES (@id, @exam, @title, @description, @duration_min, @level, @is_free, @published, @question_count, @part_count, @data, @ts, @ts)
+      `INSERT INTO tests (id, exam, title, description, duration_min, level, is_free, published, archived, question_count, part_count, data, created_at, updated_at)
+     VALUES (@id, @exam, @title, @description, @duration_min, @level, @is_free, @published, 0, @question_count, @part_count, @data, @ts, @ts)
      ON CONFLICT(id) DO UPDATE SET exam=@exam, title=@title, description=@description, duration_min=@duration_min, level=@level,
        is_free=@is_free, published=@published, question_count=@question_count, part_count=@part_count, data=@data, updated_at=@ts`,
     )
@@ -296,17 +364,28 @@ export const upsertTest = async (t: MockTest, opts: { isFree?: boolean; publishe
     })
 }
 
-/** Birinchi ishga tushishda namunaviy testlarni qo'shish */
-export const seedIfEmpty = async () => {
-  const { c } = (await db.prepare('SELECT COUNT(*) c FROM tests').get()) as { c: number }
-  if (c > 0) return false
-  await upsertTest(ielts1, { isFree: true, published: true })
-  await upsertTest(cefr1, { isFree: true, published: true })
-  for (const test of [cefrA2, cefrB1, cefrB2, cefrC1, cefrC2, ielts2, ...cefrAdditional, ...ieltsAdditional]) {
-    await upsertTest(test, { isFree: true, published: true })
-  }
-  return true
+/**
+ * Barcha quruvdagi (kod ichidagi) namunaviy testlarni bazaga idempotent qo'shish/yangilash.
+ * Diqqat: bu har bir server ishga tushishida chaqiriladi, shuning uchun barcha testlar
+ * UCHUN so'rovlar PARALLEL (Promise.all) yuboriladi — aks holda 60+ testni ketma-ket,
+ * har biriga tarmoq orqali 1-2 so'rov bilan tekshirish o'nlab soniya/daqiqa olib, serverning
+ * ishga tushishini (app.listen) bloklab qo'yadi.
+ */
+export const seedTests = async () => {
+  const builtIn = [ielts1, cefr1, cefrA2, cefrB1, cefrB2, cefrC1, cefrC2, ielts2, ...cefrAdditional, ...ieltsAdditional]
+  const existingIds = new Set(((await db.prepare('SELECT id FROM tests').all()) as { id: string }[]).map((r) => r.id))
+  await Promise.all(builtIn.map((t) => upsertTest(t, existingIds.has(t.id) ? {} : { isFree: true, published: true })))
+  return builtIn.filter((t) => !existingIds.has(t.id)).length
 }
+
+/** Testni arxivlash (talabalarga ko'rinmas bo'ladi, lekin natijalar/urinishlar saqlanadi) */
+export const archiveTest = async (id: string, archived: boolean) =>
+  db.prepare('UPDATE tests SET archived = ?, published = ?, updated_at = ? WHERE id = ?').run(
+    archived ? 1 : 0,
+    archived ? 0 : 1,
+    now(),
+    id,
+  )
 
 /** 6 belgili guruh taklif kodi (adashtiradigan 0/O, 1/I yo'q) */
 export const makeInviteCode = async () => {

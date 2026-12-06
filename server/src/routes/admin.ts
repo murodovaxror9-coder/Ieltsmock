@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { z } from 'zod'
 import { HttpError, requireAuth, requireRole } from '../auth.ts'
 import {
+  archiveTest,
   centerIsActive,
   db,
   fullName,
@@ -272,19 +273,37 @@ r.put('/tests/:id', async (req, res) => {
 r.patch('/tests/:id', async (req, res) => {
   const t = await getTestRow(req.params.id)
   if (!t) throw new HttpError(404, 'Test topilmadi')
-  const b = z.object({ isFree: z.boolean().optional(), published: z.boolean().optional() }).parse(req.body)
+  const b = z.object({ isFree: z.boolean().optional(), published: z.boolean().optional(), archived: z.boolean().optional() }).parse(req.body)
+  if (b.archived !== undefined) await archiveTest(t.id, b.archived)
+  const tt = await getTestRow(t.id)
   await db.prepare('UPDATE tests SET is_free = ?, published = ?, updated_at = ? WHERE id = ?').run(
-    b.isFree === undefined ? t.is_free : b.isFree ? 1 : 0,
-    b.published === undefined ? t.published : b.published ? 1 : 0,
+    b.isFree === undefined ? tt!.is_free : b.isFree ? 1 : 0,
+    b.published === undefined ? tt!.published : b.published ? 1 : 0,
     now(),
     t.id,
   )
   res.json({ ok: true })
 })
 
+/** Arxivlash — "o'chirish" tugmasining standart ma'nosi: talabalarga ko'rinmas bo'ladi,
+ * lekin test qatori, urinishlar va natijalar bazada butunligicha qoladi. */
 r.delete('/tests/:id', async (req, res) => {
-  await db.prepare('DELETE FROM tests WHERE id = ?').run(req.params.id)
-  res.json({ ok: true })
+  const t = await getTestRow(req.params.id)
+  if (!t) throw new HttpError(404, 'Test topilmadi')
+  await archiveTest(t.id, true)
+  res.json({ ok: true, archived: true })
+})
+
+/** Haqiqiy (qaytarilmas) o'chirish — faqat hech qanday urinish bog'lanmagan testlar uchun */
+r.delete('/tests/:id/purge', async (req, res) => {
+  const t = await getTestRow(req.params.id)
+  if (!t) throw new HttpError(404, 'Test topilmadi')
+  const attemptsCount = await count('SELECT COUNT(*) n FROM attempts WHERE test_id = ?', t.id)
+  if (attemptsCount > 0) {
+    throw new HttpError(409, `Bu testda ${attemptsCount} ta urinish mavjud — butunlay o'chirib bo'lmaydi. Buning o'rniga arxivlang.`)
+  }
+  await db.prepare('DELETE FROM tests WHERE id = ?').run(t.id)
+  res.json({ ok: true, deleted: true })
 })
 
 /* ───────────── Natijalar va xabarnoma ───────────── */

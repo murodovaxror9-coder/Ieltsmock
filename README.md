@@ -9,7 +9,7 @@ IELTS Academic va CEFR Multilevel Reading mock testlari uchun to'liq platforma:
 - **Admin panel** — `/admin`: statistika, foydalanuvchilar, markazlar (obuna/o'rinlar), testlar (JSON muharrir), natijalar, Telegram xabar yuborish
 - **Telegram bot** — ro'yxatdan o'tish, kirish kodi, natijalar, guruhga qo'shilish, bildirishnomalar
 
-**Stack:** React 19 + Vite + Tailwind v4 · Express 5 + better-sqlite3 · grammY · TypeScript (monorepo, npm workspaces)
+**Stack:** React 19 + Vite + Tailwind v4 · Express 5 + Turso (libSQL) · grammY · TypeScript (monorepo, npm workspaces)
 
 ```
 mockread-platform/
@@ -45,7 +45,13 @@ npm run dev
 - Web: http://localhost:5173
 - API: http://localhost:4000/api
 
-Birinchi ishga tushishda Turso bazasida jadvallar va 61 ta namunaviy test avtomatik yaratiladi.
+Server har safar ishga tushganda (`npm run dev` / `npm start`) sxema (`migrate()`) va namunaviy testlar
+(`seedTests()`) **idempotent** tarzda tekshiriladi: bazada yo'q bo'lgan jadval/ustunlar qo'shiladi, mavjud
+bo'lmagan testlar bepul+published sifatida qo'shiladi, mavjud testlarning kontenti yangilanadi — lekin
+admin panelda o'rnatilgan `isFree`/`published`/`archived` sozlamalari, userlar, guruhlar va barcha
+natijalar/urinishlar hech qachon o'chirilmaydi yoki qayta yozilmaydi. Shu sababli production bazasida
+serverni qayta ishga tushirish yoki `npm run seed` ni istalgancha marta ishlatish xavfsiz — dublikat
+test yaratilmaydi, mavjud sozlamalar buzilmaydi.
 
 ## 2. Login qanday ishlaydi
 
@@ -80,7 +86,10 @@ Obuna muddati tugasa: talabalar uchun pullik testlar yopiladi, markaz yangi guru
 Admin → **Testlar** → **Yangi test** → JSON (namuna avtomatik chiqadi) yoki `.json` fayl yuklang. Muharrir tuzilmani darhol tekshiradi.
 Savol turlari: `tfng`, `ynng`, `mcq`, `gap` (`{{n}}` joylar), `matching` (headings/features).
 
-Kodda qo'shish uchun: `shared/tests/` ga fayl qo'shib, `server/src/db.ts` va `server/src/seed.ts` ga import qiling → `npm run seed`.
+Kodda qo'shish uchun: `shared/tests/` ga fayl qo'shib, `server/src/db.ts`dagi `seedTests()` funksiyasiga import qiling →
+production serverni qayta deploy qiling (server ishga tushganda avtomatik qo'shiladi) yoki lokal `npm run seed` ishlating.
+Testni **o'chirish** o'rniga admin panelda «Arxivlash» ishlatiladi: test talabalarga ko'rinmas bo'ladi, lekin
+unga tegishli barcha urinishlar/natijalar saqlanib qoladi; kerak bo'lsa «Qaytarish» orqali qayta tiklanadi.
 
 ## 6. Anti-cheat
 

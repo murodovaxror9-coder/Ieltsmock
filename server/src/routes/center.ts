@@ -62,26 +62,28 @@ r.get('/overview', async (req, res) => {
   const students = (
     (await db.prepare(`SELECT COUNT(DISTINCT user_id) n FROM group_members WHERE group_id IN (${gids})`).get()) as { n: number }
   ).n
+  // Diqqat: faqat shu guruhlarga biriktirilgan TOPSHIRIQ orqali qilingan urinishlar hisobga
+  // olinadi — talabaning shaxsiy (topshiriqsiz) urinishlari markaz statistikasiga chiqmaydi.
   const weekAgo = now() - 7 * 86400000
   const attemptsWeek = (
     (await db
       .prepare(
-        `SELECT COUNT(*) n FROM attempts WHERE finished_at > ? AND user_id IN
-         (SELECT user_id FROM group_members WHERE group_id IN (${gids}))`,
+        `SELECT COUNT(*) n FROM attempts WHERE finished_at > ? AND assignment_id IN
+         (SELECT id FROM assignments WHERE group_id IN (${gids}))`,
       )
       .get(weekAgo)) as { n: number }
   ).n
   const avg = (await db
     .prepare(
-      `SELECT AVG(CAST(grade AS REAL)) band FROM attempts WHERE grade GLOB '[0-9]*' AND finished_at > ? AND user_id IN
-       (SELECT user_id FROM group_members WHERE group_id IN (${gids}))`,
+      `SELECT AVG(CAST(grade AS REAL)) band FROM attempts WHERE grade GLOB '[0-9]*' AND finished_at > ? AND assignment_id IN
+       (SELECT id FROM assignments WHERE group_id IN (${gids}))`,
     )
     .get(now() - 30 * 86400000)) as { band: number | null }
   const recent = (await db
     .prepare(
       `SELECT a.*, t.title test_title, t.exam, u.first_name, u.last_name FROM attempts a
        JOIN tests t ON t.id = a.test_id JOIN users u ON u.id = a.user_id
-       WHERE a.finished_at IS NOT NULL AND a.user_id IN (SELECT user_id FROM group_members WHERE group_id IN (${gids}))
+       WHERE a.finished_at IS NOT NULL AND a.assignment_id IN (SELECT id FROM assignments WHERE group_id IN (${gids}))
        ORDER BY a.finished_at DESC LIMIT 10`,
     )
     .all()) as (AttemptRow & { test_title: string; exam: string; first_name: string; last_name: string | null })[]
@@ -209,9 +211,12 @@ r.get('/groups/:id', async (req, res) => {
   const members = (await db
     .prepare(
       `SELECT u.id, u.first_name, u.last_name, u.username, u.phone, gm.joined_at,
-        (SELECT COUNT(*) FROM attempts a WHERE a.user_id = u.id AND a.finished_at IS NOT NULL) attempts,
-        (SELECT a.grade FROM attempts a WHERE a.user_id = u.id AND a.finished_at IS NOT NULL ORDER BY a.finished_at DESC LIMIT 1) last_grade,
-        (SELECT MAX(a.finished_at) FROM attempts a WHERE a.user_id = u.id) last_at
+        (SELECT COUNT(*) FROM attempts a WHERE a.user_id = u.id AND a.finished_at IS NOT NULL
+          AND a.assignment_id IN (SELECT id FROM assignments WHERE group_id = gm.group_id)) attempts,
+        (SELECT a.grade FROM attempts a WHERE a.user_id = u.id AND a.finished_at IS NOT NULL
+          AND a.assignment_id IN (SELECT id FROM assignments WHERE group_id = gm.group_id) ORDER BY a.finished_at DESC LIMIT 1) last_grade,
+        (SELECT MAX(a.finished_at) FROM attempts a WHERE a.user_id = u.id
+          AND a.assignment_id IN (SELECT id FROM assignments WHERE group_id = gm.group_id)) last_at
        FROM group_members gm JOIN users u ON u.id = gm.user_id
        WHERE gm.group_id = ? ORDER BY u.first_name`,
     )
@@ -274,23 +279,36 @@ r.delete('/groups/:id/members/:userId', async (req, res) => {
 /* ───────────── Testlar va topshiriqlar ───────────── */
 
 r.get('/tests', async (_req, res) => {
-  const rows = (await db.prepare('SELECT * FROM tests WHERE published = 1 ORDER BY exam, created_at').all()) as TestRow[]
+  const rows = (await db.prepare('SELECT * FROM tests WHERE published = 1 AND archived = 0 ORDER BY exam, created_at').all()) as TestRow[]
   res.json(rows.map(toTestMeta))
 })
 
 r.post('/assignments', requireActive, async (req, res) => {
   const u = req.user!
   const body = z
-    .object({ groupId: z.number().int(), testId: z.string(), dueAt: z.string().datetime({ offset: true }).nullable().optional() })
+    .object({
+      groupId: z.number().int(),
+      testId: z.string(),
+      dueAt: z.string().datetime({ offset: true }).nullable().optional(),
+      maxAttempts: z.number().int().min(1).max(20).nullable().optional(),
+      allowLate: z.boolean().optional(),
+    })
     .parse(req.body)
   const g = await getGroup(body.groupId)
   if (!canManageGroup(u, g)) throw new HttpError(404, 'Guruh topilmadi')
   const t = await getTestRow(body.testId)
-  if (!t || !t.published) throw new HttpError(404, 'Test topilmadi')
+  if (!t || !t.published || t.archived) throw new HttpError(404, 'Test topilmadi')
+
+  // Takroriy topshiriqning oldini olish: shu guruh+test uchun hali muddati o'tmagan topshiriq bor bo'lsa, qayta yaratilmaydi
+  const dup = (await db
+    .prepare(`SELECT id FROM assignments WHERE group_id = ? AND test_id = ? AND (due_at IS NULL OR due_at > ?)`)
+    .get(g.id, t.id, now())) as { id: number } | undefined
+  if (dup) return res.json({ id: dup.id, duplicate: true, notified: 0 })
+
   const dueAt = body.dueAt ? new Date(body.dueAt).getTime() : null
   const info = await db
-    .prepare('INSERT INTO assignments (group_id, test_id, due_at, created_by, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run(g.id, t.id, dueAt, u.id, now())
+    .prepare('INSERT INTO assignments (group_id, test_id, due_at, max_attempts, allow_late, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(g.id, t.id, dueAt, body.maxAttempts ?? null, body.allowLate === false ? 0 : 1, u.id, now())
 
   // Guruh a'zolariga Telegram orqali xabar
   const chats = (
@@ -308,7 +326,7 @@ r.post('/assignments', requireActive, async (req, res) => {
 
 const managedAssignment = async (req: Request) => {
   const a = (await db.prepare('SELECT * FROM assignments WHERE id = ?').get(Number(req.params.id))) as
-    | { id: number; group_id: number; test_id: string; due_at: number | null; created_at: number }
+    | { id: number; group_id: number; test_id: string; due_at: number | null; max_attempts: number | null; allow_late: number; created_at: number }
     | undefined
   if (!a || !canManageGroup(req.user!, await getGroup(a.group_id))) throw new HttpError(404, 'Topshiriq topilmadi')
   return a
@@ -345,6 +363,8 @@ r.get('/assignments/:id', async (req, res) => {
     group: { id: g.id, name: g.name },
     test: toTestMeta(t),
     dueAt: iso(a.due_at),
+    maxAttempts: a.max_attempts,
+    allowLate: !!a.allow_late,
     createdAt: iso(a.created_at),
     rows: rows.map((row) => ({
       userId: row.id,
@@ -384,7 +404,8 @@ r.get('/students/:id', async (req, res) => {
   const attempts = (await db
     .prepare(
       `SELECT a.*, t.title test_title, t.exam FROM attempts a JOIN tests t ON t.id = a.test_id
-       WHERE a.user_id = ? AND a.finished_at IS NOT NULL ORDER BY a.finished_at DESC LIMIT 100`,
+       WHERE a.user_id = ? AND a.finished_at IS NOT NULL AND a.assignment_id IN (SELECT id FROM assignments WHERE group_id IN (${inList(gids)}))
+       ORDER BY a.finished_at DESC LIMIT 100`,
     )
     .all(sid)) as (AttemptRow & { test_title: string; exam: string })[]
   res.json({
